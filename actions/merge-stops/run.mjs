@@ -307,7 +307,12 @@ export async function runMergeStops(environment = process.env, { customChecks = 
   try {
     if (isolate) {
       if (!/^[a-f0-9]{40}$/.test(merge)) throw new Error("An exact merge commit is required for inline merge stops.");
-      const checkout = await spawnCapture("git", ["worktree", "add", "--detach", "--quiet", cwd, merge], { cwd: workspace, env: environment });
+      // The stops read text and LFS pointers, never LFS content, and this checkout has no LFS
+      // credentials, so it keeps the pointers instead of downloading the objects.
+      const checkout = await spawnCapture("git", ["worktree", "add", "--detach", "--quiet", cwd, merge], {
+        cwd: workspace,
+        env: { ...environment, GIT_LFS_SKIP_SMUDGE: "1" },
+      });
       if (checkout.status !== 0) throw new Error(`Could not prepare the inline merge stops worktree. ${checkout.output.trim()}`);
       added = true;
     }
