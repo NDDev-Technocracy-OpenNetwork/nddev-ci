@@ -87,6 +87,10 @@ on:
         description: How long the check may run.
         type: number
         default: 30
+      ghcr-read:
+        description: Authenticate application checks to GHCR. The caller grants packages read access.
+        type: boolean
+        default: false
       images:
         description: Prepare the shared image builder for the full check's image recipes.
         type: boolean
@@ -568,6 +572,14 @@ jobs:
         with:
           base: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.before }}
           block: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+
+      - name: Authenticate to GHCR
+        if: inputs.ghcr-read
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
 
       - name: Check
         id: project

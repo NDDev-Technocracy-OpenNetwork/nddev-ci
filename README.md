@@ -180,6 +180,9 @@ Use `sparse-merge-stops: true` with `check.yml`, or `sparse-checkout: true` dire
 `merge-stops.yml`, to keep only `.github` and the root merge-stop policy files in its worktree.
 Use this for repositories with retained payloads when their local action metadata lives in
 `.github`. The project check's own sparse checkout is configured independently.
+For a check that pulls private GHCR images, set `ghcr-read: true` in `check.yml`, grant
+`packages: read` on the calling job, and grant the caller repository read access to the package.
+
 After a project's .jscpd.json is on its base branch, set new-clones: true in check.yml or
 merge-stops.yml to reject new code clones. The job scans the proposed merge and compares it with
 the exact base using the base's .jscpd.json. Existing clones stay in the baseline. The enabled job
