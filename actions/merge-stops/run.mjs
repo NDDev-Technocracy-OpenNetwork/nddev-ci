@@ -6,6 +6,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkedMergeBase } from "../../lib/dependency-source.mjs";
 import { checkWorkflowActions, loadRegistrySnapshot } from "../../lib/registry-resolve.mjs";
 
+import { runOpenapi } from "./openapi.mjs";
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const actionsDir = path.resolve(here, "..");
 
@@ -293,6 +295,7 @@ export async function runMergeStops(environment = process.env, { customChecks = 
   const head = environment.MERGE_STOPS_HEAD || environment.INPUT_HEAD || "";
   const merge = environment.MERGE_STOPS_MERGE || environment.INPUT_MERGE || "";
   const headRef = environment.MERGE_STOPS_HEAD_REF || environment["INPUT_HEAD-REF"] || environment.GITHUB_HEAD_REF || "";
+  const schema = environment.MERGE_STOPS_OPENAPI_SCHEMA || "";
   const newClones = (environment.MERGE_STOPS_NEW_CLONES || environment["INPUT_NEW-CLONES"]) === "true";
   const upstreamBranch = environment.MERGE_STOPS_UPSTREAM_BRANCH || environment["INPUT_UPSTREAM-BRANCH"] || "";
   const token = environment.MERGE_STOPS_GITHUB_TOKEN || environment["INPUT_GITHUB-TOKEN"] || environment.GH_TOKEN || "";
@@ -365,6 +368,18 @@ export async function runMergeStops(environment = process.env, { customChecks = 
           extraEnv: { INPUT_BASE: base, INPUT_HEAD: head, INPUT_MERGE: merge, "INPUT_GITHUB-TOKEN": token },
         }),
       },
+      ...(schema ? [{
+        name: "OpenAPI compatibility",
+        reason: "merge-stop-openapi",
+        projectStop: true,
+        run: async () => {
+          const result = await runOpenapi({
+            cwd, env: envWithBin, base, head, merge, schema, binDir, scratchDir, compare: spawnCapture,
+          });
+          const output = result.output.trimEnd().split("\n").map((line) => `oasdiff: ${line}`).join("\n");
+          return { ...result, output };
+        },
+      }] : []),
       ...(newClones ? [{
         name: "No new code clones",
         reason: "merge-stop-clones",

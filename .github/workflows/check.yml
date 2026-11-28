@@ -123,6 +123,10 @@ on:
         description: Reject new code clones using the pull request base's .jscpd.json.
         type: boolean
         default: false
+      openapi-schema:
+        description: Path to a committed OpenAPI schema for the optional merge-stop compatibility check.
+        type: string
+        default: ""
       sparse-merge-stops:
         description: Keep only .github and the policy files used by the independent merge stops.
         type: boolean
@@ -550,6 +554,7 @@ jobs:
           runner.os == 'Linux'
         uses: $/actions/merge-stops
         with:
+          openapi-schema: ${{ inputs.openapi-schema }}
           isolated-worktree: 'true'
           new-clones: ${{ inputs.new-clones }}
           upstream-branch: ${{ inputs.upstream-branch }}
@@ -720,6 +725,7 @@ jobs:
       hosted-runner: ${{ inputs.hosted-runner }}
       sparse-checkout: ${{ inputs.sparse-merge-stops }}
       new-clones: ${{ inputs.new-clones }}
+      openapi-schema: ${{ inputs.openapi-schema }}
       upstream-branch: ${{ inputs.upstream-branch }}
     secrets:
       REGISTRY_SNAPSHOT_FIRST: ${{ secrets.REGISTRY_SNAPSHOT_FIRST }}

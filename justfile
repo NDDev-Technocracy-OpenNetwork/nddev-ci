@@ -43,6 +43,7 @@ check: (_tools "check") scan-source-secrets
     node --check actions/image-builder/resolve.mjs
     node --check actions/image-builder/check-dockerfile.mjs
     node --check actions/merge-stops/prepare-tools.mjs
+    node --check actions/merge-stops/openapi.mjs
     node --check actions/security-tools/run.mjs
     node --check tests/toml.test.mjs
     node --check tests/registry-toolchain.test.mjs

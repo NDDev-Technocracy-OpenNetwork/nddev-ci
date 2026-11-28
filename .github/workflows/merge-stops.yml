@@ -25,6 +25,10 @@ on:
         type: string
         default: ''
       # jscpd:ignore-end
+      openapi-schema:
+        description: Optional path to a self-contained OpenAPI schema compared against the base during merge stops.
+        type: string
+        default: ''
       new-clones:
         description: Reject new code clones using the pull request base's .jscpd.json.
         type: boolean
@@ -149,6 +153,7 @@ jobs:
         uses: $/actions/merge-stops
         with:
           new-clones: ${{ inputs.new-clones }}
+          openapi-schema: ${{ inputs.openapi-schema }}
           upstream-branch: ${{ inputs.upstream-branch }}
           tool-pins: ${{ inputs.tool-pins }}
 
