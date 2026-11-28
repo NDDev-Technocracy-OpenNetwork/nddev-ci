@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -138,6 +138,54 @@ test("inline merge stops read the exact merge in a separate worktree and remove 
     assert.equal(existsSync(inspected), false);
     assert.equal(git("worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).length, 1);
     assert.equal(readFileSync(marker, "utf8"), "workspace-only change");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const hasGitLfs = spawnSync("git", ["lfs", "version"], { encoding: "utf8" }).status === 0;
+
+test("inline merge stops check out LFS pointers without downloading the objects", { skip: !hasGitLfs && "git-lfs is not installed" }, async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "inline-merge-stops-lfs-"));
+  const workspace = path.join(root, "workspace");
+  mkdirSync(workspace);
+  const git = (...args) => execFileSync("git", args, { cwd: workspace, encoding: "utf8" }).trim();
+
+  try {
+    git("init", "--quiet");
+    // The LFS filter as git-lfs installs it, set here so no hook is installed.
+    git("config", "filter.lfs.clean", "git-lfs clean -- %f");
+    git("config", "filter.lfs.smudge", "git-lfs smudge -- %f");
+    git("config", "filter.lfs.process", "git-lfs filter-process");
+    git("config", "filter.lfs.required", "true");
+    writeFileSync(path.join(workspace, ".gitattributes"), "*.bin filter=lfs diff=lfs merge=lfs -text\n");
+    writeFileSync(path.join(workspace, "picture.bin"), "abc");
+    git("add", ".");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--quiet", "--no-verify", "-m", "fixture");
+    const merge = git("rev-parse", "HEAD");
+    rmSync(path.join(workspace, ".git", "lfs", "objects"), { recursive: true, force: true });
+
+    let pointer;
+    const result = await runMergeStops({
+      ...process.env,
+      GITHUB_WORKSPACE: workspace,
+      RUNNER_TEMP: root,
+      MERGE_STOPS_ISOLATED_WORKTREE: "true",
+      MERGE_STOPS_MERGE: merge,
+      GITHUB_OUTPUT: "",
+      GITHUB_STEP_SUMMARY: "",
+    }, {
+      customChecks: [{
+        name: "Read the LFS pointer",
+        projectStop: true,
+        run({ cwd }) {
+          pointer = readFileSync(path.join(cwd, "picture.bin"), "utf8");
+          return { status: 0, output: "" };
+        },
+      }],
+    });
+    assert.equal(result, 0);
+    assert.match(pointer, /^version https:\/\/git-lfs\.github\.com\/spec\/v1\n/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
