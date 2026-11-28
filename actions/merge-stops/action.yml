@@ -18,6 +18,9 @@ inputs:
   isolated-worktree:
     description: Read the exact merge in a temporary worktree, away from the project workspace.
     default: 'false'
+  openapi-schema:
+    description: Optional path to the self-contained, committed OpenAPI schema.
+    default: ''
   new-clones:
     description: Reject new code clones using the pull request base's .jscpd.json.
     default: 'false'
@@ -52,6 +55,7 @@ runs:
       env:
         GH_TOKEN: ${{ inputs.github-token }}
         NEW_CLONES: ${{ inputs.new-clones }}
+        OPENAPI_SCHEMA: ${{ inputs.openapi-schema }}
         TOOL_PINS: ${{ inputs.tool-pins }}
       run: node "$GITHUB_ACTION_PATH/prepare-tools.mjs"
 
@@ -65,6 +69,7 @@ runs:
         MERGE_STOPS_HEAD_REF: ${{ inputs.head-ref || github.head_ref || github.event.merge_group.head_ref }}
         MERGE_STOPS_ISOLATED_WORKTREE: ${{ inputs.isolated-worktree }}
         MERGE_STOPS_NEW_CLONES: ${{ inputs.new-clones }}
+        MERGE_STOPS_OPENAPI_SCHEMA: ${{ inputs.openapi-schema }}
         MERGE_STOPS_UPSTREAM_BRANCH: ${{ inputs.upstream-branch }}
         MERGE_STOPS_GITHUB_TOKEN: ${{ inputs.github-token }}
         MERGE_STOPS_BIN: ${{ runner.temp }}/nddev-ci/bin

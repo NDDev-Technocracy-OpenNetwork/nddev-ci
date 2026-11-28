@@ -119,6 +119,10 @@ on:
         description: Reads sparse-checkout as cone directories; false reads gitignore-style patterns.
         type: boolean
         default: true
+      openapi-schema:
+        description: Optional path to a self-contained OpenAPI schema compared against the base during merge stops.
+        type: string
+        default: ''
       new-clones:
         description: Reject new code clones using the pull request base's .jscpd.json.
         type: boolean
@@ -552,6 +556,7 @@ jobs:
         with:
           isolated-worktree: 'true'
           new-clones: ${{ inputs.new-clones }}
+          openapi-schema: ${{ inputs.openapi-schema }}
           upstream-branch: ${{ inputs.upstream-branch }}
           tool-pins: ${{ inputs.tool-pins }}
 
@@ -720,6 +725,7 @@ jobs:
       hosted-runner: ${{ inputs.hosted-runner }}
       sparse-checkout: ${{ inputs.sparse-merge-stops }}
       new-clones: ${{ inputs.new-clones }}
+      openapi-schema: ${{ inputs.openapi-schema }}
       upstream-branch: ${{ inputs.upstream-branch }}
     secrets:
       REGISTRY_SNAPSHOT_FIRST: ${{ secrets.REGISTRY_SNAPSHOT_FIRST }}

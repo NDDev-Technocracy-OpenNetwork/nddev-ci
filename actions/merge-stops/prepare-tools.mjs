@@ -20,6 +20,11 @@ const toolSpecs = Object.freeze({
     asset: (v, a) => `betterleaks_${v}_linux_${a === "x64" ? "x64" : "arm64"}.tar.gz`,
     member: () => "betterleaks",
   },
+  oasdiff: {
+    repository: "oasdiff/oasdiff",
+    asset: (v, a) => `oasdiff_${v}_linux_${a === "x64" ? "amd64" : "arm64"}.tar.gz`,
+    member: () => "oasdiff",
+  },
   poutine: {
     repository: "boostsecurityio/poutine",
     asset: (v, a) => `poutine_Linux_${a === "x64" ? "x86_64" : "arm64"}.tar.gz`,
@@ -63,6 +68,7 @@ export function prepareMergeStopTools(environment = process.env) {
   const newClones = environment.NEW_CLONES === "true" || environment["INPUT_NEW-CLONES"] === "true";
   const needed = [
     ...(newClones ? ["jscpd"] : []),
+    ...(environment.OPENAPI_SCHEMA ? ["oasdiff"] : []),
     "betterleaks",
     "poutine",
     "committed",
