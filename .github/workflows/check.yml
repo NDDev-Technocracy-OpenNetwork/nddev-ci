@@ -119,14 +119,14 @@ on:
         description: Reads sparse-checkout as cone directories; false reads gitignore-style patterns.
         type: boolean
         default: true
-      openapi-schema:
-        description: Optional path to a self-contained OpenAPI schema compared against the base during merge stops.
-        type: string
-        default: ''
       new-clones:
         description: Reject new code clones using the pull request base's .jscpd.json.
         type: boolean
         default: false
+      openapi-schema:
+        description: Path to a committed OpenAPI schema for the optional merge-stop compatibility check.
+        type: string
+        default: ""
       sparse-merge-stops:
         description: Keep only .github and the policy files used by the independent merge stops.
         type: boolean
@@ -554,9 +554,9 @@ jobs:
           runner.os == 'Linux'
         uses: $/actions/merge-stops
         with:
+          openapi-schema: ${{ inputs.openapi-schema }}
           isolated-worktree: 'true'
           new-clones: ${{ inputs.new-clones }}
-          openapi-schema: ${{ inputs.openapi-schema }}
           upstream-branch: ${{ inputs.upstream-branch }}
           tool-pins: ${{ inputs.tool-pins }}
 
