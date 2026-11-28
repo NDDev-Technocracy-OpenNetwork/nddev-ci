@@ -28,10 +28,11 @@ test("OpenAPI compatibility uses the exact base and merged schema", async (t) =>
   const merge = git("rev-parse", "HEAD");
   // The committed sides, rather than the mutable checkout, are the contract.
   writeFileSync(path.join(cwd, "openapi.json"), "{\"untracked-edit\":true}");
+  const binDir = path.join(scratchDir, "verified");
   const args = {
-    cwd, env: process.env, base, head, merge, schema: "openapi.json", binDir: "/verified", scratchDir,
+    cwd, env: process.env, base, head, merge, schema: "openapi.json", binDir, scratchDir,
     compare(command, argv, options) {
-      assert.equal(command, "/verified/oasdiff");
+      assert.equal(command, path.join(binDir, "oasdiff"));
       assert.equal(options.cwd, scratchDir);
       assert.equal(readFileSync(argv[1], "utf8"), "{\"old\":true}");
       assert.equal(readFileSync(argv[2], "utf8"), "{\"merged\":true}");
