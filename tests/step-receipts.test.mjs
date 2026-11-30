@@ -600,17 +600,19 @@ test("a CI file renamed out of its directory still selects full verification", a
 
 test("PR checks run one consistent recipe path with and without a receipt plan", withJust, async () => {
   const dir = makeRepo({
-    justfile: "check:\n    @echo check >> events\ntest:\n    @echo test >> events\nbuild:\n    @echo build >> events\nverify: check test build\n    @echo verify >> events\n",
+    justfile: "setup:\n    @echo setup >> events\ncheck:\n    @echo check >> events\ntest:\n    @echo test >> events\nbuild:\n    @echo build >> events\nverify: check test build\n    @echo verify >> events\n",
   });
   const tempDir = mkdtempSync(path.join(tmpdir(), "step-receipts-pr-mode-"));
   try {
     for (const [part, expected] of [
-      [[], ["check", "test"]],
-      [["verify"], ["check", "test", "build", "verify"]],
+      [[], ["setup", "check", "test"]],
+      [["verify"], ["setup", "check", "test", "build", "verify"]],
     ]) {
       const environment = makeEnv(dir, tempDir, "", {
         EVENT: "pull_request",
+        SETUP: "true",
         PART: JSON.stringify(part),
+        RECEIPT_RESULTS: path.join(tempDir, "results.txt"),
         RECEIPT_INPUTS: JSON.stringify({ "parallel-parts": true }),
       });
       const direct = spawnSync(process.execPath, [path.resolve("actions/project-check/run-steps.mjs")], {
