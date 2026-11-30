@@ -143,7 +143,13 @@ inputs:
     description: >-
       'true' prepares the image builder for images the job builds and tests itself.
     default: 'false'
+  classify-pr-check:
+    description: Classify this pull request for the shared check workflow.
+    default: 'false'
 outputs:
+  full-pr-check:
+    description: 'true when the pull request requires full verification.'
+    value: ${{ steps.pr-check.outputs.full }}
   read-token:
     description: The scoped App read token, for complete to revoke; empty without one.
     value: ${{ steps.read-app-token.outputs.token }}
@@ -429,9 +435,17 @@ runs:
       with:
         working-directory: ${{ inputs.working-directory }}
 
+    - name: Select the pull request check
+      id: pr-check
+      if: inputs.classify-pr-check == 'true' && github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: node "$GITHUB_ACTION_PATH/../../lib/pr-check.mjs"
+
     - name: Prepare in-job image builds
       id: image-builder
-      if: inputs.images == 'true'
+      if: inputs.images == 'true' && (inputs.classify-pr-check != 'true' || steps.pr-check.outputs.full == 'true')
       uses: $/actions/image-builder
       with:
         buildx-version: ${{ inputs.buildx-version }}

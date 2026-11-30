@@ -8,6 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { record } from "../actions/job-record/run.mjs";
 import { finish as checkFinish, prepare as checkPrepare } from "../actions/project-check/receipts.mjs";
+import { planPrCheck } from "../lib/pr-check.mjs";
 import { main as recipeMain } from "../actions/recipe/run.mjs";
 import { main as stepReceiptMain } from "../actions/step-receipt/run.mjs";
 import {
@@ -550,6 +551,109 @@ test("unsplit verify with a body skips PR-verified prior deps and runs only buil
     assert.equal(canaryFinish.stats.reusedRunId, "88001");
   } finally {
     await gateway.close();
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("CI inputs select a full PR check for the exact merge commit", async () => {
+  const sha = "d".repeat(40);
+  const environment = { EVENT: "pull_request", BASE_SHA: baseSha, GITHUB_SHA: sha };
+  for (const [files, expected] of [
+    [["src/app.rs", "docs/guide.md"], false],
+    [[], false],
+    [[".github/workflows/ci.yml"], true],
+    [[".github/actions/custom/action.yml"], true],
+    [[".github/dependabot.yml"], true],
+    [["actions/build/run.mjs"], true],
+    [["ci/check.sh"], true],
+    [["justfile"], true],
+    [["services/api/justfile"], true],
+    [["tools/audit.just"], true],
+    [["images/runtime/Dockerfile.linux"], true],
+    [["Cargo.toml"], true],
+    [["Cargo.lock"], true],
+    [["web/package.json"], true],
+    [["web/package-lock.json"], true],
+    [["web/pnpm-lock.yaml"], true],
+    [["web/yarn.lock"], true],
+    [["web/bun.lock"], true],
+    [["python/pyproject.toml"], true],
+    [["python/uv.lock"], true],
+    [["python/poetry.lock"], true],
+    [["mobile/pubspec.yaml"], true],
+    [["mobile/pubspec.lock"], true],
+    [[".cargo/config.toml"], true],
+    [[".config/nextest.toml"], true],
+    [["cmake/CompileOptions.cmake"], true],
+    [["rust-toolchain.toml"], true],
+    [["config/runtime/linux-x64.lock.toml"], true],
+    [["checks/.ruff.toml"], true],
+    [null, true],
+  ]) {
+    const changed = async ({ baseSha: base, headSha: head }) => {
+      assert.equal(base, baseSha);
+      assert.equal(head, sha);
+      return files;
+    };
+    assert.equal(await planPrCheck(environment, changed), expected, JSON.stringify(files));
+  }
+});
+
+test("a CI file renamed out of its directory still selects full verification", async () => {
+  const dir = makeRepo({ ".github/workflows/check.yml": "name: check\n", "docs/example.md": "example\n" });
+  try {
+    const base = git(dir, ["rev-parse", "HEAD"]);
+    git(dir, ["mv", ".github/workflows/check.yml", "docs/old workflow.yml"]);
+    git(dir, ["commit", "-qm", "move workflow"]);
+    const head = git(dir, ["rev-parse", "HEAD"]);
+    assert.equal(await planPrCheck({
+      EVENT: "pull_request", GITHUB_WORKSPACE: dir, BASE_SHA: base, GITHUB_SHA: head,
+    }), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("PR checks run one consistent recipe path with and without a receipt plan", withJust, async () => {
+  const dir = makeRepo({
+    justfile: "setup:\n    @echo setup >> events\ncheck:\n    @echo check >> events\ntest:\n    @echo test >> events\nbuild:\n    @echo build >> events\nverify: check test build\n    @echo verify >> events\n",
+  });
+  const tempDir = mkdtempSync(path.join(tmpdir(), "step-receipts-pr-mode-"));
+  try {
+    for (const [part, expected] of [
+      [[], ["setup", "check", "test"]],
+      [["verify"], ["setup", "check", "test", "build", "verify"]],
+    ]) {
+      const environment = makeEnv(dir, tempDir, "", {
+        EVENT: "pull_request",
+        SETUP: "true",
+        PART: JSON.stringify(part),
+        RECEIPT_RESULTS: path.join(tempDir, "results.txt"),
+        RECEIPT_INPUTS: JSON.stringify({ "parallel-parts": true }),
+      });
+      const direct = spawnSync(process.execPath, [path.resolve("actions/project-check/run-steps.mjs")], {
+        cwd: dir, encoding: "utf8", env: { ...process.env, ...environment, RECEIPT_PLAN: "" },
+      });
+      assert.equal(direct.status, 0, direct.stderr);
+      const events = path.join(dir, "events");
+      assert.deepEqual(readFileSync(events, "utf8").trim().split("\n"), expected);
+      rmSync(events);
+
+      const planDoc = await checkPrepare(environment, { fetchChangedFiles: async () => [".github/workflows/ci.yml"] });
+      const planned = spawnSync(process.execPath, [path.resolve("actions/project-check/run-steps.mjs")], {
+        cwd: dir, encoding: "utf8",
+        env: {
+          ...process.env, ...environment,
+          RECEIPT_PLAN: path.join(tempDir, "nddev-ci-receipt-plan.json"),
+        },
+      });
+      assert.ok(planDoc);
+      assert.equal(planned.status, 0, planned.stderr);
+      assert.deepEqual(readFileSync(events, "utf8").trim().split("\n"), expected);
+      rmSync(events);
+    }
+  } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(tempDir, { recursive: true, force: true });
   }

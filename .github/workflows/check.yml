@@ -1,5 +1,5 @@
-# The check of an NDDev project. A pull request gets the short check, `just check` and `just test`;
-# a push to `dev` or a run by hand gets the full check, `just verify`. Public
+# The check of an NDDev project. Ordinary pull requests run the short check;
+# CI or build changes, pushes to `dev` and manual runs run full verification. Public
 # repositories run on GitHub's runners. Private jobs use their declared runners unless a PR label
 # or a manual dispatch selects a hosted route.
 name: check
@@ -512,7 +512,8 @@ jobs:
           just-version: ${{ inputs.just-version }}
           buildx-version: ${{ inputs.buildx-version }}
           buildkit-image: ${{ inputs.buildkit-image }}
-          images: ${{ inputs.images && github.event_name != 'pull_request' && !(github.event_name == 'merge_group' && !inputs['merge-group-full-check']) }}
+          classify-pr-check: ${{ github.event_name == 'pull_request' }}
+          images: ${{ inputs.images && !(github.event_name == 'merge_group' && !inputs['merge-group-full-check']) }}
           diagnostics: ${{ inputs.diagnostics }}
           reports: ${{ inputs.reports }}
           fetch-depth: ${{ inputs.fetch-depth }}
@@ -581,7 +582,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         with:
           setup: ${{ inputs.setup }}
-          part: ${{ toJSON(matrix.part.argv) }}
+          part: ${{ steps.setup.outputs.full-pr-check == 'true' && '["verify"]' || toJSON(matrix.part.argv) }}
           receipt-inputs: ${{ toJSON(inputs) }}
 
 

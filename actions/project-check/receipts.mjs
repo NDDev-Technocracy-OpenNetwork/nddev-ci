@@ -21,9 +21,10 @@ import {
 } from "../../lib/step-receipts.mjs";
 import { parsePartPaths, selectActiveParts } from "../../lib/part-paths.mjs";
 import { plan as planVerifyParts } from "../../lib/verify-parts.mjs";
+import { fullPrCheck } from "../../lib/pr-check.mjs";
 
-function isShortEvent(eventName, workflowInputs) {
-  if (eventName === "pull_request") return true;
+function isShortEvent(eventName, workflowInputs, partRaw) {
+  if (eventName === "pull_request") return !fullPrCheck(partRaw);
   if (eventName === "merge_group") {
     return workflowInputs["merge-group-full-check"] !== true &&
       String(workflowInputs["merge-group-full-check"] ?? "false") !== "true";
@@ -32,7 +33,7 @@ function isShortEvent(eventName, workflowInputs) {
 }
 
 function buildSteps(dump, eventName, partRaw, artifact, workflowInputs = {}) {
-  if (isShortEvent(eventName, workflowInputs)) {
+  if (isShortEvent(eventName, workflowInputs, partRaw)) {
     const steps = [{ label: "check", group: "check", argv: ["check"], parallelSafe: false, canSkip: true, canIssue: true }];
     if (dump && ((dump.recipes && Object.hasOwn(dump.recipes, "test")) || (dump.aliases && Object.hasOwn(dump.aliases, "test")))) {
       steps.push({ label: "test", group: "test", argv: ["test"], parallelSafe: false, canSkip: true, canIssue: true });
@@ -84,13 +85,18 @@ export async function prepare(environment = process.env, deps = {}) {
   const eventName = environment.EVENT || environment.GITHUB_EVENT_NAME || "";
   const artifact = String(workflowInputs.artifact ?? "").trim();
   const steps = buildSteps(dump, eventName, environment.PART || "", artifact, workflowInputs);
-  const session = await buildReceiptSession(environment, { ...workflowInputs, setup }, {
+  const fullPr = eventName === "pull_request" && fullPrCheck(environment.PART);
+  const session = await buildReceiptSession(environment, {
+    ...workflowInputs, setup,
+    ...(fullPr ? { "reuse-receipts": false } : {}),
+  }, {
     wholeJobArtifact: steps.length === 1 && artifact !== "",
     deps,
   });
 
   const filteredOut = new Set();
-  if (!isShortEvent(eventName, workflowInputs) && steps.length >= 2 && Object.keys(partPaths).length > 0) {
+  if (eventName !== "pull_request" && !isShortEvent(eventName, workflowInputs) &&
+      steps.length >= 2 && Object.keys(partPaths).length > 0) {
     const selected = selectActiveParts({
       parts: steps,
       changedFiles: session.changedFiles,

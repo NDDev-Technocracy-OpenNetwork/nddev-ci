@@ -61,12 +61,17 @@ own steps, and records a later failure of its own artifact or reports as the job
 
 | Event | Commands |
 | --- | --- |
-| Pull request | `just check`, then `just test` if declared, including aliases |
+| Pull request with CI or build-input changes | `just verify` |
+| Ordinary pull request | `just check`, then `just test` if declared, including aliases |
 | Merge group (`merge_group`) | `just check` and `just test` by default, or `just verify` with `merge-group-full-check: true` |
 | Push to `dev`, or manual run | `just verify` |
 
 `setup: true` runs `just setup` first. A missing optional test recipe is allowed;
-a failed command or invalid justfile fails the job. New pull request pushes cancel
+a failed command or invalid justfile fails the job. Changes to workflows (including pins), local
+actions, build and check recipes, toolchains, manifests or lockfiles select full verification.
+An unavailable diff also selects full verification. The existing required PR check name stays
+the same, and the full PR check uses the PR's permissions and skips artifact publication.
+New pull request pushes cancel
 their superseded checks, recipes and image builds. Merge queue runs (`merge_group`) report the same required check names as pull requests, including
 when the short-check job runs `just verify`. They skip deployment artifact publication and are
 never cancelled mid-flight. On a branch

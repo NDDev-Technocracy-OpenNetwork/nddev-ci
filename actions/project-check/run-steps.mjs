@@ -6,6 +6,7 @@ import { StringDecoder } from "node:string_decoder";
 import { pathToFileURL } from "node:url";
 import { runProjectCommand, runnerFailureClassifier, upstreamFailureClassifier } from "../../lib/project-command.mjs";
 import { parseJsonSafe, sanitizeProjectEnv } from "../../lib/step-receipts.mjs";
+import { fullPrCheck } from "../../lib/pr-check.mjs";
 
 function runBufferedJust(argv, { cwd, environment, label, tempRoot, index }) {
   const selfHosted = environment.RUNNER_ENVIRONMENT === "self-hosted";
@@ -88,7 +89,8 @@ async function runFallback(environment, cleanEnv, cwd) {
     if (code !== 0) return code;
   }
   const hasExplicitPart = Boolean(environment.PART && environment.PART !== "[]");
-  if (environment.EVENT === "pull_request" || (environment.EVENT === "merge_group" && !hasExplicitPart)) {
+  if ((environment.EVENT === "pull_request" && !fullPrCheck(environment.PART)) ||
+      (environment.EVENT === "merge_group" && !hasExplicitPart)) {
     const checkCode = await runProjectCommand("just", ["check"], { cwd, environment: cleanEnv, output });
     if (checkCode !== 0) return checkCode;
     const dumped = spawnSync("just", ["--dump", "--dump-format", "json"], {
