@@ -121,6 +121,12 @@ async function executable(environment) {
     if (found.source === "tool-cache" && environment.GITHUB_PATH) {
       appendFileSync(environment.GITHUB_PATH, `${path.dirname(found.binary)}\n`);
     }
+    if (found.snapshotVersions) {
+      console.log(
+        `Using preinstalled just@${found.version} from tool cache ` +
+        `(registry snapshot declares ${found.snapshotVersions.join(", ")}).`,
+      );
+    }
     return { binary: found.binary, expectedVersion: found.version };
   }
   const target = `${process.platform}-${process.arch}`;

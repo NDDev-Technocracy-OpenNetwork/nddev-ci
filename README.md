@@ -303,7 +303,9 @@ All four job-needed technology kinds are installable and checkable from `NDDEV_C
   `*-version` inputs are checked against the snapshot's accepted lines.
 - `tool`: `tools` accepts bare registry names when a snapshot is present; managed runners take
   verified tools (`just`, merge-stop tools, daily security scanners and `osv-scanner`) from their
-  managed tool cache against the snapshot with zero library-hardcoded versions.
+  managed tool cache, preferring the snapshot's accepted versions and falling back strictly within
+  `RUNNER_TOOL_CACHE` when no explicit version was requested and the runner SDK carries another
+  verified generation.
 - `image`: `image.yml` checks Dockerfile base images (OS, toolchain and service container images)
   and `# syntax=` directives against the snapshot, and `actions/image-builder` verifies managed
   Buildx and hosted BuildKit/Buildx inputs against it.
