@@ -233,6 +233,42 @@ test("managed just frontend selects the snapshot version from RUNNER_TOOL_CACHE 
       "INPUT_JUST-VERSION": "1.50.0",
       PATH: path.dirname(v59),
     }), /outside the snapshot/);
+
+    // When the runner tool cache only has a different verified generation of just, bare lookup
+    // uses the tool-cache binary while explicit just-version and outside-PATH binaries still fail.
+    const driftCache = path.join(root, "drift-cache");
+    const driftDir = path.join(driftCache, "just", "1.61.0", process.arch);
+    mkdirSync(driftDir, { recursive: true });
+    const driftJust = path.join(driftDir, "just");
+    writeFileSync(driftJust, "#!/bin/sh\nprintf 'just 1.61.0\\n'\n", { mode: 0o755 });
+    const driftOut = path.join(root, "out-drift");
+    const driftPath = path.join(root, "gh-path-drift");
+    const chosenDrift = await prepareFrontend({
+      RUNNER_ENVIRONMENT: "self-hosted",
+      RUNNER_TOOL_CACHE: driftCache,
+      NDDEV_CI_REGISTRY_SNAPSHOT: snap,
+      PATH: path.join(root, "empty"),
+      GITHUB_OUTPUT: driftOut,
+      GITHUB_PATH: driftPath,
+    });
+    assert.equal(chosenDrift, realpathSync(driftJust));
+    assert.equal(readFileSync(driftOut, "utf8").trim(), "just-version=1.61.0");
+    assert.equal(readFileSync(driftPath, "utf8").trim(), path.dirname(realpathSync(driftJust)));
+
+    await assert.rejects(() => prepareFrontend({
+      RUNNER_ENVIRONMENT: "self-hosted",
+      RUNNER_TOOL_CACHE: driftCache,
+      NDDEV_CI_REGISTRY_SNAPSHOT: snap,
+      "INPUT_JUST-VERSION": "1.60.0",
+      PATH: path.join(root, "empty"),
+    }), /does not provide a verified just matching 1\.60\.0/);
+
+    await assert.rejects(() => prepareFrontend({
+      RUNNER_ENVIRONMENT: "self-hosted",
+      RUNNER_TOOL_CACHE: path.join(root, "empty-cache"),
+      NDDEV_CI_REGISTRY_SNAPSHOT: snap,
+      PATH: driftDir,
+    }), /does not provide a verified just matching 1\.60\.0/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
