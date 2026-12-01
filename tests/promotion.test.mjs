@@ -20,7 +20,7 @@ const sha = (n) => n.toString(16).padStart(40, "0");
 const writer = fileURLToPath(new URL("../actions/protected-git/run.sh", import.meta.url));
 const linuxWriter = {skip: process.platform !== "linux" && "The protected Git writer runs on Linux."};
 
-function handoff(t, stalled = "", mode = "promote") {
+function handoff(t, stalled = "", mode = "promote", missing = "") {
   const directory = mkdtempSync(path.join(tmpdir(), "promotion-writer-"));
   t.after(() => rmSync(directory, {recursive: true, force: true}));
   const trace = path.join(directory, "trace");
@@ -30,7 +30,9 @@ set -euo pipefail
 printf '%s\\n' "$*" >> "$TRACE"
 if [ "$1" = init ]; then mkdir -p -- "\${!#}"; fi
 if [ "$1" = "$STALLED" ]; then sleep 2; fi
+if [ "$1" = rev-list ] && [ -n "$MISSING" ]; then printf '?%s\\n' "$MISSING"; fi
 if [ "$1" = fetch ]; then printf '%s\\n' "$GIT_SSH_COMMAND" >> "$TRACE"; fi
+if [[ "$*" == *" --stdin "* ]]; then cat >> "$TRACE"; fi
 `, {mode: 0o700});
   writeFileSync(path.join(directory, "timeout"), `#!/usr/bin/env bash
 set -euo pipefail
@@ -43,7 +45,7 @@ exec /usr/bin/timeout --kill-after=1s 0.5s "$@"
     encoding: "utf8",
     timeout: 6000,
     env: {...process.env, PATH: `${directory}:${process.env.PATH}`, TRACE: trace,
-      STALLED: stalled, OPERATION: mode, SHA: sha(1), TARGET: "main", REPOSITORY: repository,
+      STALLED: stalled, MISSING: missing, OPERATION: mode, SHA: sha(1), TARGET: "main", REPOSITORY: repository,
       NUMBER: "23", HEAD_BRANCH: "topic",
       RUNNER_TEMP: directory, KEY: "fixture\n-----END OPENSSH PRIVATE KEY-----"},
   });
@@ -54,8 +56,20 @@ test("the promotion writer fetches and pushes the exact checked ref without forc
   const result = handoff(t);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.commands, /-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3/);
-  assert.ok(result.commands.includes(`fetch -q --filter=blob:none origin ${sha(1)} refs/heads/main\n`));
+  assert.ok(result.commands.includes(`fetch -q --filter=blob:none origin ${sha(1)} +refs/heads/main:refs/remotes/origin/main\n`));
   assert.ok(result.commands.includes(`push -q origin ${sha(1)}:refs/heads/main\n`));
+  assert.doesNotMatch(result.commands, /--stdin/);
+});
+
+test("the protected writer fetches missing outgoing blobs before push hooks", linuxWriter, (t) => {
+  const missing = sha(2);
+  for (const operation of ["promote", "merge"]) {
+    const result = handoff(t, "", operation, missing);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const outgoing = operation === "promote" ? sha(1) : "HEAD";
+    assert.ok(result.commands.includes(`rev-list --objects --no-object-names --missing=print ${outgoing} ^refs/remotes/origin/main\n`));
+    assert.match(result.commands, new RegExp(`fetch -q --no-tags --no-write-fetch-head --no-recurse-submodules --no-filter --stdin origin[^]*\n${missing}\npush -q origin `));
+  }
 });
 
 test("the merge writer merges the exact checked head and pushes the resulting commit without force", linuxWriter, (t) => {
