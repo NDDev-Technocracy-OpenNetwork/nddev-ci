@@ -66,6 +66,21 @@ function fixtureBuilderConfig(root) {
   return config;
 }
 
+function builderResources(builder) {
+  const container = "buildx_buildkit_" + builder + "0";
+  return [
+    [["buildx", "inspect", "--", builder], /no builder .* found/],
+    [["container", "inspect", "--", container], /no such container/i],
+    [["volume", "inspect", "--", container + "_state"], /no such volume/i],
+  ].map(([args, missing]) => {
+    const result = spawnSync("docker", args, {encoding: "utf8", timeout: 30000});
+    if (result.status === 0) return true;
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, missing);
+    return false;
+  });
+}
+
 function fixtureRepository(dir) {
   mkdirSync(dir); mkdirSync(path.join(dir, "src"));
   command("git", ["init", "-q"], {cwd: dir});
@@ -156,6 +171,7 @@ test("managed BuildKit qualifies SSH mounts, isolated cache and clean outputs", 
   const marker = "image-ssh-fixture-" + randomUUID(), socket = path.join(keys, "agent.sock");
   const cacheMarker = "dependency-cache-" + randomUUID();
   let env, origin, agent, privateBuilder;
+  const builders = new Set();
   try {
     const revision = fixtureRepository(repo);
     for (const name of ["read", "host"])
@@ -211,15 +227,32 @@ test("managed BuildKit qualifies SSH mounts, isolated cache and clean outputs", 
       "FROM scratch",
       "COPY --from=check /proof /proof",
     ].join("\n") + "\n");
+    write(context, "Broken", "FROM scratch\nCOPY missing /missing\n");
     command("git", ["init", "-q"], {cwd: source});
     env = {...socketEnv, IMAGE_BUILD_NETWORK: "host", IMAGE_BUILD_ARGUMENTS: "", GITHUB_REPOSITORY: "example/image-fixture",
       GITHUB_SHA: commit(source, "Lock the fixture dependency"), GITHUB_RUN_ID: "403", GITHUB_RUN_ATTEMPT: "1",
       GITHUB_JOB: "image", GITHUB_WORKSPACE: source, RUNNER_TEMP: temporary};
     const mappings = JSON.stringify({"fixture-read": socket, default: socket, other: socket});
-    Object.assign(env, Object.fromEntries(initialize(env).trim().split("\n").map((line) => {
+    const prepare = (config) => Object.assign(config, Object.fromEntries(initialize(config).trim().split("\n").map((line) => {
       const equal = line.indexOf("=");
       return [line.slice(0, equal), line.slice(equal + 1)];
     })));
+    prepare(env);
+    const newJob = (job) => {
+      const temporary = path.join(root, job); mkdirSync(temporary);
+      return prepare({...env, GITHUB_JOB: job, RUNNER_TEMP: temporary});
+    };
+    const builderName = (id, config = env) =>
+      command(process.execPath, [entry, "ssh-builder", id], {env: config}).toString().trim();
+    const provision = (name) => {
+      command("docker", ["buildx", "create", "--name", name, "--driver", "docker-container",
+        "--driver-opt", "image=" + buildkit, "--driver-opt", "network=host",
+        "--buildkitd-config", fixtureBuilderConfig(root),
+        "--buildkitd-flags", "--allow-insecure-entitlement network.host"]);
+      builders.add(name);
+      return name;
+    };
+    const bootstrap = (name) => command("docker", ["buildx", "inspect", "--bootstrap", "--", name], {timeout: 90000});
     const mountImage = {name: "locked", context: "context", dockerfile: "context/Dockerfile",
       public_build_args: {}, platform: "linux/amd64", ssh_mount: "fixture-read"};
     const {ssh_mount: _unused, ...plain} = mountImage;
@@ -241,15 +274,10 @@ test("managed BuildKit qualifies SSH mounts, isolated cache and clean outputs", 
       assert.equal(missingBuilder.code, 1, missingBuilder.logs);
       assert.match(missingBuilder.logs, /requires the job's dedicated BuildKit builder for SSH mount fixture-read/);
       assert.equal(existsSync(path.join(source, plan.output)), false);
-      const builder = (id) => command(process.execPath, [entry, "ssh-builder", id], {env}).toString().trim();
-      const name = builder("fixture-read");
-      assert.notEqual(builder("Fixture-Read"), name);
-      command("docker", ["buildx", "create", "--name", name, "--driver", "docker-container",
-        "--driver-opt", "image=" + buildkit, "--driver-opt", "network=host",
-        "--buildkitd-config", fixtureBuilderConfig(root),
-        "--buildkitd-flags", "--allow-insecure-entitlement network.host"]);
-      privateBuilder = name;
-      const ordinary = await build({...plan, images: [plan.images[0]]}, {...env, BUILDX_BUILDER: name});
+      privateBuilder = provision(builderName("fixture-read"));
+      assert.notEqual(builderName("Fixture-Read"), privateBuilder);
+      const name = privateBuilder;
+      const ordinary = await build({...plan, images: [plan.images[0]]}, {...newJob("ordinary"), BUILDX_BUILDER: name});
       assert.equal(ordinary.code, 1, ordinary.logs);
       assert.match(ordinary.logs, /Images without an SSH mount require an ordinary BuildKit builder/);
       assert.equal(existsSync(path.join(source, plan.output)), false);
@@ -280,18 +308,65 @@ test("managed BuildKit qualifies SSH mounts, isolated cache and clean outputs", 
     assert.deepEqual(replay.receipt, cold);
 
     await t.test("source-only change rebuilds offline after the SSH origin stops", async () => {
-      cleanup(env);
       const warmPlan = {...plan, output: "dist/warm",
-        images: [{...mountImage, public_build_args: {APP_SOURCE: "src-warm"}}]};
+        images: [{...mountImage, name: "locked-warm", public_build_args: {APP_SOURCE: "src-warm"}}]};
       const warm = await build(warmPlan);
       assert.equal(warm.code, 0, warm.logs);
       assert.match(warm.logs, /(#\d+) .*cargo fetch --locked[^\r\n]*\r?\n\1 CACHED/);
       assertCleanArchive(path.join(source, warmPlan.output, warm.receipt.images[0].archive), markers, "locked-revision-warm");
     });
+
+    const foreignJob = newJob("foreign");
+    const foreignBuilder = provision(builderName("fixture-read", foreignJob));
+    bootstrap(foreignBuilder);
+    await t.test("completion removes this job's worker and cache, preserving a foreign worker", () => {
+      assert.deepEqual(builderResources(privateBuilder), [true, true, true]);
+      command(process.execPath, [entry, "cleanup"], {env});
+      assert.deepEqual(builderResources(privateBuilder), [false, false, false]);
+      command(process.execPath, [entry, "cleanup"], {env});
+      assert.deepEqual(builderResources(privateBuilder), [false, false, false]);
+      assert.deepEqual(builderResources(foreignBuilder), [true, true, true]);
+    });
+
+    await t.test("preflight failure removes a recorded cache volume left without its builder", async () => {
+      const orphanJob = newJob("orphan");
+      const orphan = provision(builderName("fixture-read", orphanJob));
+      bootstrap(orphan);
+      command("docker", ["buildx", "rm", "--keep-state", "--", orphan]);
+      assert.deepEqual(builderResources(orphan), [false, false, true]);
+      const failed = await build({...plan, output: "dist/preflight"}, {...orphanJob, NDDEV_CI_IMAGE_SSH_SOCKETS: "{}"});
+      assert.equal(failed.code, 1, failed.logs);
+      assert.match(failed.logs, /Image locked requires SSH mount fixture-read/);
+      assert.deepEqual(builderResources(orphan), [false, false, false]);
+      assert.deepEqual(builderResources(foreignBuilder), [true, true, true]);
+    });
+
+    await t.test("failed production removes the worker and cache before shared cleanup runs again", async () => {
+      const failedJob = newJob("failed");
+      const failedBuilder = provision(builderName("fixture-read", failedJob));
+      bootstrap(failedBuilder);
+      assert.deepEqual(builderResources(failedBuilder), [true, true, true]);
+      const broken = {...plan, output: "dist/failed", images: [{...mountImage, dockerfile: "context/Broken"}]};
+      const failed = await build(broken, failedJob);
+      assert.equal(failed.code, 1, failed.logs);
+      assert.match(failed.logs, /Canonical image build failed/);
+      assert.equal(existsSync(path.join(source, broken.output, "images.json")), false);
+      assert.deepEqual(builderResources(failedBuilder), [false, false, false]);
+      command(process.execPath, [entry, "cleanup"], {env: failedJob});
+      assert.deepEqual(builderResources(foreignBuilder), [true, true, true]);
+    });
   } finally {
     try {
       try { if (env) cleanup(env); }
-      finally { if (privateBuilder) command("docker", ["buildx", "rm", "--", privateBuilder]); }
+      finally {
+        for (const name of builders) {
+          if (builderResources(name)[0]) command("docker", ["buildx", "rm", "--", name]);
+          const container = "buildx_buildkit_" + name + "0";
+          const [, worker, volume] = builderResources(name);
+          if (worker) command("docker", ["container", "rm", "--force", "--", container]);
+          if (volume) command("docker", ["volume", "rm", "--", container + "_state"]);
+        }
+      }
     }
     finally {
       if (origin) await origin.close();
