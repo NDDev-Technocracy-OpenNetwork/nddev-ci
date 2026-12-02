@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
-import {mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from "node:fs";
+import {existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import {fileURLToPath} from "node:url";
 import {runInNewContext} from "node:vm";
 import {admit, buildCache, initialize, produce, requireStore} from "../lib/images.mjs";
 
@@ -103,6 +104,69 @@ test("completion always cleans the fixed library entry after upload and records 
   assert.equal(evaluate("failure-layer", {"images-cleanup": {outcome: "failure"}}), "library");
   assert.equal(evaluate("status", {"artifact-oci": {outcome: "failure"}}), "failure");
   assert.equal(evaluate("failure-layer", {"artifact-oci": {outcome: "failure"}}), "library");
+});
+
+test("SSH builder cleanup handles scoped Docker volume responses", {skip: process.platform === "win32"}, (t) => {
+  const root = mkdtempSync(path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), "image-cleanup-"));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  const volumes = path.join(root, "volumes");
+  mkdirSync(volumes);
+  const entry = fileURLToPath(new URL("../lib/images.mjs", import.meta.url));
+  const env = {RUNNER_TEMP: root, GITHUB_WORKSPACE: root, GITHUB_REPOSITORY: "example/fixture",
+    GITHUB_SHA: "a".repeat(40), GITHUB_RUN_ID: "406", GITHUB_RUN_ATTEMPT: "1", GITHUB_JOB: "image",
+    PATH: root + path.delimiter + process.env.PATH};
+  const run = (...args) => execFileSync(process.execPath, [entry, ...args], {env, encoding: "utf8", stdio: "pipe"}).trim();
+  run("initialize");
+  const builder = run("ssh-builder", "fixture-read");
+  const volume = `buildx_buildkit_${builder}0_state`;
+  const owned = path.join(volumes, volume), foreign = path.join(volumes, "foreign_state");
+  writeFileSync(path.join(root, "builder"), builder);
+  writeFileSync(owned, "owned");
+  writeFileSync(foreign, "foreign");
+  writeFileSync(path.join(root, "docker"), `#!/bin/sh
+set -eu
+cd "$RUNNER_TEMP"
+case "$1 $2" in
+  'buildx inspect')
+    if [ -f builder ] && [ "$(cat builder)" = "$4" ]; then
+      printf 'Name: %s\\nDriver: docker-container\\nName: %s0\\n' "$4" "$4"
+    else
+      printf 'ERROR: no builder "%s" found\\n' "$4" >&2
+      exit 1
+    fi ;;
+  'buildx rm')
+    [ "$(cat builder)" = "$5" ]
+    rm builder "volumes/buildx_buildkit_${5}0_state" ;;
+  'container inspect')
+    printf 'Error response from daemon: No such container: %s\\n' "$4" >&2
+    exit 1 ;;
+  'volume inspect')
+    if [ ! -f "volumes/$4" ]; then
+      printf 'Error response from daemon: get %s: no such volume\\n' "$4" >&2
+      exit 1
+    fi
+    printf '[{"Name":"%s"}]\\n' "$4" ;;
+  'volume rm')
+    if [ ! -f "volumes/$4" ] || [ "$(cat "volumes/$4")" != owned ]; then
+      printf 'Error response from daemon: This Docker resource does not belong to the current job\\n' >&2
+      exit 1
+    fi
+    rm "volumes/$4" ;;
+  'ps -aq'|'image ls') ;;
+  *) exit 2 ;;
+esac
+`, {mode: 0o700});
+
+  run("cleanup");
+  assert.equal(existsSync(owned), false, "Buildx removed the state volume");
+  run("cleanup");
+  writeFileSync(owned, "owned");
+  run("cleanup");
+  assert.equal(existsSync(owned), false, "cleanup removed the remaining state volume");
+  assert.equal(readFileSync(foreign, "utf8"), "foreign");
+  writeFileSync(owned, "foreign");
+  assert.throws(() => run("cleanup"), /SSH builder cleanup failed/);
+  assert.equal(readFileSync(owned, "utf8"), "foreign", "the scoped runner refused deletion");
 });
 
 test("only the declared containerd store satisfies image production", () => {
