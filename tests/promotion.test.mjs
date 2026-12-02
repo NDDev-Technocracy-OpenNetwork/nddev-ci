@@ -571,8 +571,64 @@ function serveGraph(t, github, custom) {
   });
 }
 
+const runList = (workflow_runs) => ({total_count: workflow_runs.length, workflow_runs});
+
+test("promotion recovery refuses contradictory metadata with stable run IDs", async (t) => {
+  const commit = sha(1);
+  const older = run(commit);
+  const newer = run(sha(2), {status: "in_progress", conclusion: null});
+  const github = api({ahead: [commit]});
+  let inventoryReads = 0;
+  const url = await serveGraph(t, github, (request, response) => {
+    assert.equal(request.method, "GET");
+    const route = new URL(request.url, "https://api.invalid");
+    if (route.pathname.endsWith("/workflows/ci.yml/runs") && !route.searchParams.has("head_sha")) {
+      const latest = ++inventoryReads === 1 ? newer : {...newer, head_sha: commit};
+      response.end(JSON.stringify(runList([latest, older])));
+    } else if (route.pathname.endsWith(`/runs/${older.id}/attempts/1/jobs`)) {
+      response.end(JSON.stringify({total_count: 1, jobs: [{id: 100, name: "check / full check",
+        head_sha: commit, run_id: older.id, run_attempt: 1, status: "completed", conclusion: "success"}]}));
+    } else if (route.pathname.endsWith(`/runs/${older.id}`)) {
+      response.end(JSON.stringify(older));
+    } else return false;
+    return true;
+  });
+  const dir = mkdtempSync(path.join(tmpdir(), "promotion-recovery-conflict-"));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const output = path.join(dir, "output");
+  await assert.rejects(promote({"INPUT_GITHUB-TOKEN": "fixture",
+    GITHUB_API_URL: url, GITHUB_REPOSITORY: repository, GITHUB_OUTPUT: output}), /inventory changed/);
+  assert.equal(existsSync(output), false);
+});
+
+test("promotion recovery preserves an additional workflow's own job contract", async (t) => {
+  const commit = sha(1);
+  const primary = run(commit);
+  const additional = run(commit, {path: ".github/workflows/portable.yml"});
+  const github = graphApi({parents: chain(1), source: commit, target: sha(0), runs: {[commit]: [primary]}});
+  const url = await serveGraph(t, github, (request, response) => {
+    assert.equal(request.method, "GET");
+    const route = new URL(request.url, "https://api.invalid");
+    if (route.pathname.endsWith("/workflows/portable.yml/runs") && !route.searchParams.has("head_sha")) {
+      response.end(JSON.stringify(runList([additional])));
+    } else if (route.pathname.endsWith(`/runs/${additional.id}/attempts/1/jobs`)) {
+      response.end(JSON.stringify({total_count: 1, jobs: [{id: 101, name: "verify smoke",
+        head_sha: commit, run_id: additional.id, run_attempt: 1, status: "completed", conclusion: "success"}]}));
+    } else if (route.pathname.endsWith(`/runs/${additional.id}`)) {
+      response.end(JSON.stringify(additional));
+    } else return false;
+    return true;
+  });
+  const dir = mkdtempSync(path.join(tmpdir(), "promotion-recovery-additional-"));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const output = path.join(dir, "output");
+  await promote({"INPUT_GITHUB-TOKEN": "fixture", "INPUT_REQUIRED-WORKFLOWS": "portable.yml",
+    GITHUB_API_URL: url, GITHUB_REPOSITORY: repository, GITHUB_OUTPUT: output});
+  assert.equal(readFileSync(output, "utf8"), `state=ready\nsha=${commit}\n`);
+});
+
 async function assertPromoteBoundary(mode, env, out, expectedSha, onReady) {
-  if (mode === "source-advances") {
+  if (mode === "source-advances" || mode === "recovered") {
     const result = await promote(env);
     assert.equal(result.state, "ready");
     assert.equal(result.sha, expectedSha);
@@ -779,7 +835,7 @@ test("actions/promote with explicit sha enforces metadata, prerelease and rechec
   const bytes = readFileSync(archive);
   const digest = createHash("sha256").update(bytes).digest("hex");
 
-  for (const mode of ["source-advances", "target-moves", "check-replaced"]) {
+  for (const mode of ["source-advances", "target-moves", "check-replaced", "recovered", "recovered-replaced"]) {
     const primary = run(targetCommit);
     const secondary = run(targetCommit, {path: ".github/workflows/portable.yml"});
     let secondaryCalls = 0;
@@ -788,11 +844,30 @@ test("actions/promote with explicit sha enforces metadata, prerelease and rechec
       parents: chain(3),
       source: targetCommit,
       target: sha(0),
-      runs: {[targetCommit]: [primary], [newerCommit]: [run(newerCommit)]},
+      runs: {[targetCommit]: mode.startsWith("recovered") ? [] : [primary], [newerCommit]: [run(newerCommit)]},
       extraRuns: {"portable.yml": {[targetCommit]: [secondary], [newerCommit]: [run(newerCommit, {path: ".github/workflows/portable.yml"})]}},
     });
     const prereleaseRefs = [];
     const url = await serveGraph(t, github, async (request, response) => {
+      assert.equal(request.method, "GET");
+      if (mode.startsWith("recovered")) {
+        const route = new URL(request.url, "https://api.invalid");
+        if (route.pathname.endsWith("/workflows/ci.yml/runs") && !route.searchParams.has("head_sha")) {
+          const latest = mode === "recovered-replaced" && artifactFetched
+            ? {...primary, run_attempt: 2, conclusion: "failure"} : primary;
+          response.end(JSON.stringify(runList([latest])));
+          return true;
+        }
+        if (route.pathname.endsWith(`/runs/${primary.id}/attempts/1/jobs`)) {
+          response.end(JSON.stringify({total_count: 1, jobs: [{id: 102, name: "check / full check",
+            head_sha: targetCommit, run_id: primary.id, run_attempt: 1, status: "completed", conclusion: "success"}]}));
+          return true;
+        }
+        if (route.pathname.endsWith(`/runs/${primary.id}`)) {
+          response.end(JSON.stringify(primary));
+          return true;
+        }
+      }
       if (request.url.startsWith(`/repos/${repository}/actions/runs/${primary.id}/artifacts?`)) {
         response.end(JSON.stringify({
           total_count: 1,
@@ -860,6 +935,7 @@ test("actions/promote with explicit sha enforces metadata, prerelease and rechec
       assert.deepEqual(prereleaseRefs, [targetCommit]);
       assert.ok(secondaryCalls >= 3, "select, qualify and recheck all inspect required workflow");
     });
+    assert.equal(artifactFetched, true, mode);
   }
 });
 

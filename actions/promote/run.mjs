@@ -45,6 +45,7 @@ export async function main(environment = process.env) {
             registryUrl: environment.NDDEV_CI_OCI_REGISTRY_URL || undefined,
             env: environment,
             fallbackActorId,
+            recoverMissingPush,
           });
           files = transferred.files;
         }
@@ -63,7 +64,8 @@ export async function main(environment = process.env) {
     if (result.state === "ready") {
       await Promise.all([
         ...qualifications.map((qualified, index) =>
-          recheck(github, qualified, {fallbackActorId: index === 0 ? fallbackActorId : undefined, recoverMissingPush})),
+          recheck(github, qualified, {fallbackActorId: index === 0 ? fallbackActorId : undefined,
+            recoverMissingPush, recoveryRequiresFullJob: index === 0})),
         branchSha(github, environment.GITHUB_REPOSITORY, target).then((currentTarget) => {
           if (currentTarget !== result.target_sha)
             throw new ReleaseError(`The ${target} branch moved during promotion qualification.`);
