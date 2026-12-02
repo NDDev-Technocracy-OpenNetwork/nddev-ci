@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import {execFileSync} from "node:child_process";
 import {mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {runInNewContext} from "node:vm";
-import {admit, buildCache, initialize, requireStore} from "../lib/images.mjs";
+import {admit, buildCache, initialize, produce, requireStore} from "../lib/images.mjs";
 
 const plan = () => ({schema: 1, output: "dist/images", images: [
   {name: "application", dockerfile: "Dockerfile", context: ".", platform: "linux/amd64", public_build_args: {}},
@@ -12,6 +13,7 @@ const plan = () => ({schema: 1, output: "dist/images", images: [
 test("one complete image plan accepts literal public inputs, never arbitrary build operations", () => {
   const value = plan();
   value.images[0].public_build_args.PUBLIC_LABEL = "$(touch marker); literal value";
+  value.images[0].ssh_mount = "dependency-read";
   assert.equal(admit(value), value);
   for (const change of [
     (p) => p.images.push({...p.images[0]}),
@@ -21,11 +23,46 @@ test("one complete image plan accepts literal public inputs, never arbitrary bui
     (p) => p.output = "/outside",
     (p) => p.images[0].public_build_args.PUBLIC_LABEL = "first\nINJECTED=value",
     (p) => p.images[0].public_build_config_digest = "sha256:wrong",
+    (p) => p.images[0].ssh_mount = ["one", "two"],
+    (p) => p.images[0].ssh_mount = null,
+    (p) => p.images[0].ssh_mount = "dependency-read=/tmp/key",
+    (p) => p.images[0].ssh_mount = "dependency-read,other",
+    (p) => Object.assign(p.images[0], {ssh_mount: "dependency-read", public_build_args: {BUILDKIT_INLINE_CACHE: "1"}}),
     (p) => p.images = [],
   ]) {
     const invalid = plan(); change(invalid);
     assert.throws(() => admit(invalid));
   }
+});
+
+test("fresh batches refuse unconfigured SSH mounts before creating output, with safe diagnostics", async () => {
+  const root = mkdtempSync(path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), "image-ssh-"));
+  try {
+    const workspace = path.join(root, "source"), temporary = path.join(root, "temporary");
+    mkdirSync(workspace); mkdirSync(temporary);
+    const dockerfile = path.join(workspace, "Dockerfile");
+    writeFileSync(dockerfile, "FROM scratch\n");
+    const git = (...args) => execFileSync("git", args, {cwd: workspace, encoding: "utf8"});
+    git("init", "-q");
+    git("add", "Dockerfile");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", "test: qualify image inputs");
+    const env = {RUNNER_TEMP: temporary, GITHUB_WORKSPACE: workspace, GITHUB_REPOSITORY: "example/fixture",
+      GITHUB_SHA: git("rev-parse", "HEAD").trim(), GITHUB_RUN_ID: "403", GITHUB_RUN_ATTEMPT: "1", GITHUB_JOB: "image",
+      PATH: process.env.PATH, SSH_AUTH_SOCK: path.join(root, "ambient-agent.sock")};
+    initialize(env);
+    const batch = plan();
+    batch.images.push({...batch.images[0], name: "worker", ssh_mount: "dependency-read"});
+    for (const sockets of [undefined, "{malformed", "[]", "{}", JSON.stringify({"dependency-read": dockerfile}),
+      JSON.stringify({"dependency-read": path.join(root, "missing.sock")}), '{"dependency-read":"relative.sock"}']) {
+      await assert.rejects(produce(batch, {...env, NDDEV_CI_IMAGE_SSH_SOCKETS: sockets}),
+        {message: "Image worker requires SSH mount dependency-read, but the job did not configure a usable agent socket for it."});
+      assert.throws(() => readFileSync(path.join(workspace, batch.output, "images.json")), {code: "ENOENT"});
+    }
+    await assert.rejects(produce(batch, {...env, NDDEV_CI_IMAGE_BUILD_ARGV: '["--build-arg","BUILDKIT_INLINE_CACHE=1"]'}),
+      /cannot set inline cache/);
+    batch.images[1].ssh_mount = "constructor";
+    await assert.rejects(produce(batch, env), /Image worker requires SSH mount constructor/);
+  } finally { rmSync(root, {recursive: true, force: true}); }
 });
 test("prepared state replays only within its exact job and refuses linked state directories", () => {
   const root = mkdtempSync(path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), "image-state-"));
@@ -39,7 +76,8 @@ test("prepared state replays only within its exact job and refuses linked state 
     assert.equal(initialize(env), first);
     assert.match(first, /NDDEV_CI_IMAGE_OWNER=[a-f0-9-]{36}/);
     assert.match(first, /--network","host","--allow","network.host"/);
-    for (const change of [{GITHUB_RUN_ATTEMPT: "2"}, {GITHUB_SHA: "b".repeat(40)}, {GITHUB_JOB: "other"}, {DOCKER_HOST: "unix:///unrelated.sock"}])
+    for (const change of [{GITHUB_RUN_ATTEMPT: "2"}, {GITHUB_SHA: "b".repeat(40)}, {GITHUB_JOB: "other"},
+      {DOCKER_HOST: "unix:///unrelated.sock"}, {BUILDX_CONFIG: "/unrelated"}])
       assert.throws(() => initialize({...env, ...change}), /another job/);
     assert.throws(() => initialize({...env, IMAGE_BUILD_NETWORK: "external"}), /network/);
     rmSync(path.join(temp, "nddev-ci"), {recursive: true});
@@ -88,6 +126,8 @@ test("shared manifests follow the repository, image, platform, target and ref ac
     };
     const image = plan().images[0];
     const {from, to} = buildCache(image, env);
+    assert.equal(buildCache({...image, ssh_mount: "dependency-read"}, env), null,
+      "SSH-mounted images must not import or export the shared cache");
     const {GITHUB_REPOSITORY_ID: _omitted, ...envWithoutRepoId} = env;
     assert.deepEqual(buildCache(image, envWithoutRepoId), {from, to});
     assert.equal(from.length, 2);
