@@ -26,9 +26,10 @@ export async function main(environment = process.env) {
   });
   const prereleaseFile = input("prerelease-file").trim();
   if (result.state === "ready" && (input("release-metadata") || prereleaseFile || workflows.length > 1 || requestedSha)) {
+    const {recoverMissingPush} = result;
     const qualifications = await qualifyWorkflows(github, {repository: environment.GITHUB_REPOSITORY,
       sha: result.sha, workflowPath: workflows[0], branch: source},
-    input("required-workflows"), {waitMinutes: 0, fallbackActorId});
+    input("required-workflows"), {waitMinutes: 0, fallbackActorId, recoverMissingPush});
     if (input("release-metadata") || prereleaseFile) {
       let files = [];
       let parent;
@@ -62,7 +63,7 @@ export async function main(environment = process.env) {
     if (result.state === "ready") {
       await Promise.all([
         ...qualifications.map((qualified, index) =>
-          recheck(github, qualified, {fallbackActorId: index === 0 ? fallbackActorId : undefined})),
+          recheck(github, qualified, {fallbackActorId: index === 0 ? fallbackActorId : undefined, recoverMissingPush})),
         branchSha(github, environment.GITHUB_REPOSITORY, target).then((currentTarget) => {
           if (currentTarget !== result.target_sha)
             throw new ReleaseError(`The ${target} branch moved during promotion qualification.`);

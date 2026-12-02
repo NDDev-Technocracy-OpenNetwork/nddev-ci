@@ -224,6 +224,57 @@ test("nothing to promote and nothing checked are their own states", async () => 
   assert.equal((await select(api({ahead: [sha(1)], runs: {}}))).state, "unchecked");
 });
 
+function recoveryApi(history, {current = history[0], complete = true, conclusion = "success"} = {}) {
+  const github = api({ahead: [sha(1)]});
+  const json = github.json;
+  github.json = async (method, route) => {
+    const url = new URL(route, "https://api.invalid");
+    if (url.pathname.endsWith("/workflows/ci.yml/runs") && !url.searchParams.has("head_sha")) {
+      const offset = (Number(url.searchParams.get("page")) - 1) * 100;
+      return {total_count: history.length + (complete ? 0 : 1), workflow_runs: history.slice(offset, offset + 100)};
+    }
+    if (url.pathname.endsWith(`/actions/runs/${current.id}`)) return current;
+    if (url.pathname.endsWith(`/actions/runs/${current.id}/attempts/1/jobs`)) {
+      return {total_count: 1, jobs: [{id: 100, name: "check / full check", head_sha: current.head_sha,
+        run_id: current.id, run_attempt: 1, status: "completed", conclusion}]};
+    }
+    return json(method, route);
+  };
+  return github;
+}
+
+test("promotion recovers a missing exact push from the complete workflow inventory", async () => {
+  const passed = run(sha(1));
+  const history = [passed, ...Array.from({length: 100}, () => run(sha(2)))];
+  const result = await select(recoveryApi(history));
+  assert.equal(result.state, "ready");
+  assert.equal(result.sha, sha(1));
+  assert.equal(result.run_id, passed.id);
+});
+
+test("promotion recovery respects an applicable newer failure or pending run", async () => {
+  const passed = run(sha(1));
+  for (const current of [run(sha(1), {conclusion: "failure"}),
+    run(sha(1), {status: "in_progress", conclusion: null})]) {
+    const result = await select(recoveryApi([current, passed]));
+    assert.equal(result.state, "unchecked");
+    assert.equal(result.skipped[0].state, current.status === "completed" ? "failed" : "pending");
+  }
+});
+
+test("promotion recovery refuses an incomplete inventory or a changed attempt", async () => {
+  const passed = run(sha(1));
+  await assert.rejects(select(recoveryApi([passed], {complete: false})), /inventory .*incomplete/i);
+  await assert.rejects(select(recoveryApi([passed], {current: {...passed, run_attempt: 2}})),
+    /attempt .*changed/i);
+});
+
+test("promotion recovery requires the recovered attempt's own successful full job", async () => {
+  const result = await select(recoveryApi([run(sha(1))], {conclusion: "skipped"}));
+  assert.equal(result.state, "unchecked");
+  assert.equal(result.skipped[0].state, "failed");
+});
+
 test("main ahead of dev and malformed input are refused", async () => {
   await assert.rejects(select(api({ahead: [sha(1)], behind: 1})), /only moves main forward/);
   await assert.rejects(selectPromotion(api({ahead: []}), {repository, workflowPath, source: "dev", target: "dev"}), /two different/);
