@@ -40,9 +40,21 @@ The trusted job sets `NDDEV_CI_IMAGE_SSH_SOCKETS` to a JSON object mapping
 IDs to absolute Unix agent socket paths, for example
 `{"dependency-read":"/run/job/dependency-agent.sock"}`. Use a dedicated agent
 with the scoped read identity and keep it alive until the build ends.
-The plan supplies only the ID. An unconfigured or unusable socket fails a
-fresh batch before any image builds. Completed replay verifies the retained
-artifacts without opening an agent socket.
+The plan supplies only the ID. The trusted job also creates a single-node
+`docker-container` Buildx builder for each requested mount. After the
+image-builder action runs, use `node "$NDDEV_CI_IMAGES" ssh-builder dependency-read`
+to get its name. Let Buildx assign the default node name. Use the job's
+digest-pinned BuildKit image and the entitlements its execution profile
+requires. Keep the ordinary builder selected. Use a Docker endpoint that only
+trusted code can control. Keep the dedicated worker and its state private to
+the job, and remove both when the job finishes.
+
+An absent socket or dedicated builder fails a fresh batch before any image
+builds. An SSH-mounted image uses its dedicated worker and its local cache
+for the life of the job. It skips shared cache imports and exports and
+rejects the inline cache argument. An image without an SSH mount uses the
+ordinary builder and cache policy. Completed replay verifies the retained
+artifacts without opening an agent socket or selecting a build worker.
 
 Use `RUN --mount=type=ssh,id=dependency-read,required=true` on the
 dependency-fetch instruction, with pinned SSH host keys and locked
@@ -75,7 +87,9 @@ For SSH qualification, run `node --test tests/images-ssh-native.mjs` on a
 managed Linux x64 builder with the host-network entitlement, OpenSSH and
 `/dev/shm` mounted as tmpfs. Set `NDDEV_CI_IMAGE_SSH_FIXTURE_BASE` to a
 digest-pinned builder image with Cargo, Git, an OpenSSH client and a Rust
-linker. The test generates a loopback-only Git origin and a dedicated read
-identity. It checks the cold fetch, missing and omitted mounts, offline
-compilation, warm cache reuse after the Git origin stops, and the emitted
-OCI layers, image history and provenance.
+linker. Set `NDDEV_CI_IMAGE_SSH_FIXTURE_BUILDKIT` to the digest-pinned BuildKit
+worker image. The test creates a loopback-only Git origin, a dedicated read
+identity and a disposable worker. It checks the cold fetch, missing mounts,
+worker separation, offline compilation and warm cache reuse after the Git
+origin stops. It also scans the OCI layers, image history, provenance and
+captured build output for credential material.

@@ -27,6 +27,7 @@ test("one complete image plan accepts literal public inputs, never arbitrary bui
     (p) => p.images[0].ssh_mount = null,
     (p) => p.images[0].ssh_mount = "dependency-read=/tmp/key",
     (p) => p.images[0].ssh_mount = "dependency-read,other",
+    (p) => Object.assign(p.images[0], {ssh_mount: "dependency-read", public_build_args: {BUILDKIT_INLINE_CACHE: "1"}}),
     (p) => p.images = [],
   ]) {
     const invalid = plan(); change(invalid);
@@ -57,6 +58,8 @@ test("fresh batches refuse unconfigured SSH mounts before creating output, with 
         {message: "Image worker requires SSH mount dependency-read, but the job did not configure a usable agent socket for it."});
       assert.throws(() => readFileSync(path.join(workspace, batch.output, "images.json")), {code: "ENOENT"});
     }
+    await assert.rejects(produce(batch, {...env, NDDEV_CI_IMAGE_BUILD_ARGV: '["--build-arg","BUILDKIT_INLINE_CACHE=1"]'}),
+      /cannot set inline cache/);
     batch.images[1].ssh_mount = "constructor";
     await assert.rejects(produce(batch, env), /Image worker requires SSH mount constructor/);
   } finally { rmSync(root, {recursive: true, force: true}); }
@@ -122,6 +125,8 @@ test("shared manifests follow the repository, image, platform, target and ref ac
     };
     const image = plan().images[0];
     const {from, to} = buildCache(image, env);
+    assert.equal(buildCache({...image, ssh_mount: "dependency-read"}, env), null,
+      "SSH-mounted images must not import or export the shared cache");
     const {GITHUB_REPOSITORY_ID: _omitted, ...envWithoutRepoId} = env;
     assert.deepEqual(buildCache(image, envWithoutRepoId), {from, to});
     assert.equal(from.length, 2);

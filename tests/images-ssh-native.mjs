@@ -7,8 +7,34 @@ import {createServer} from "node:net";
 import {userInfo} from "node:os";
 import path from "node:path";
 import test from "node:test";
+import {fileURLToPath} from "node:url";
 import {zstdDecompressSync} from "node:zlib";
-import {cleanup, initialize, produce} from "../lib/images.mjs";
+import {cleanup, initialize} from "../lib/images.mjs";
+
+const entry = fileURLToPath(new URL("../lib/images.mjs", import.meta.url));
+const pinnedImage = /^[a-zA-Z0-9][a-zA-Z0-9./:_-]*@sha256:[a-f0-9]{64}$/;
+
+function scan(bytes, markers, surface) {
+  assert.ok(markers.every((marker) => !bytes.includes(marker)), "Fixture credential material appeared in " + surface);
+}
+
+async function captureBuild(plan, env, planFile, markers) {
+  writeFileSync(planFile, JSON.stringify(plan, null, 2) + "\n");
+  const child = spawn(process.execPath, [entry, "produce", planFile],
+    {env: {...env, BUILDKIT_PROGRESS: "plain"}, stdio: ["ignore", "pipe", "pipe"], timeout: 300000});
+  const stdout = [], stderr = [];
+  child.stdout.on("data", (chunk) => stdout.push(chunk));
+  child.stderr.on("data", (chunk) => stderr.push(chunk));
+  const [code] = await once(child, "close");
+  const output = Buffer.concat(stdout), errors = Buffer.concat(stderr);
+  const logMarkers = [...markers, "image-ssh-fixture-", "SSH_AUTH_SOCK="];
+  scan(output, logMarkers, "build stdout");
+  scan(errors, logMarkers, "build stderr");
+  const logs = output.toString() + "\n" + errors.toString();
+  if (code !== 0) return {code, logs};
+  const receipt = JSON.parse(readFileSync(path.join(env.GITHUB_WORKSPACE, plan.output, "images.json"), "utf8"));
+  return {code, logs, receipt};
+}
 
 function command(program, args, options = {}) {
   const result = spawnSync(program, args, {timeout: 30000, maxBuffer: 16 * 1024 * 1024, ...options});
@@ -24,6 +50,20 @@ function commit(cwd, message) {
 
 function write(dir, file, data) {
   writeFileSync(path.join(dir, file), data, {mode: 0o600});
+}
+
+function fixtureBuilderConfig(root) {
+  const config = path.join(root, "buildkitd.toml");
+  const mirrors = JSON.parse(command("docker", ["info", "--format", "{{json .RegistryConfig.Mirrors}}"]));
+  const urls = (mirrors ?? []).map((mirror) => new URL(mirror));
+  const hosts = urls.map((url) => url.host + url.pathname.replace(/\/$/, ""));
+  const plain = new Set(urls.filter((url) => url.protocol === "http:").map((url) => url.host));
+  write(root, "buildkitd.toml", [
+    '[registry."docker.io"]',
+    "  mirrors = " + JSON.stringify(hosts),
+    ...[...plain].map((host) => "[registry." + JSON.stringify(host) + "]\n  http = true"),
+  ].join("\n") + "\n");
+  return config;
 }
 
 function fixtureRepository(dir) {
@@ -79,35 +119,34 @@ function assertCleanArchive(archive, markers, expectedProof) {
   const index = json(JSON.parse(member("index.json")).manifests[0]);
   const manifest = json(index.manifests.find((row) => row.platform.os === "linux"));
   const attestation = json(index.manifests.find((row) => row.platform.os === "unknown"));
-  const scan = (bytes, area) => {
-    assert.ok(markers.every((marker) => !bytes.includes(marker)), "Fixture credential material appeared in " + area);
-  };
   const config = json(manifest.config);
   assert.ok(config.history.length > 0);
-  scan(blob(manifest.config), "image config and history");
+  scan(blob(manifest.config), markers, "image config and history");
   assert.ok(manifest.layers.length > 0);
   for (const layer of manifest.layers) {
     assert.match(layer.mediaType, /\+zstd$/);
-    scan(zstdDecompressSync(blob(layer), {maxOutputLength: 16 * 1024 * 1024}), "decompressed layer");
+    scan(zstdDecompressSync(blob(layer), {maxOutputLength: 16 * 1024 * 1024}), markers, "decompressed layer");
   }
   assert.equal(command("tar", ["-I", "zstd", "-xOf", "-", "--", "proof"], {input: blob(manifest.layers.at(-1))}).toString(),
     expectedProof);
   const provenance = attestation.layers.find((row) => /^https:\/\/slsa\.dev\/provenance\//.test(
     row.annotations?.["in-toto.io/predicate-type"] ?? ""));
   assert.ok(provenance, "Expected the max-mode provenance attestation");
-  scan(blob(provenance), "provenance");
+  scan(blob(provenance), markers, "provenance");
   const scanEncoded = (value) => {
     if (typeof value === "string" && value.length >= 24 && /^[A-Za-z0-9+/]+={0,2}$/.test(value))
-      scan(Buffer.from(value, "base64"), "encoded provenance");
+      scan(Buffer.from(value, "base64"), markers, "encoded provenance");
     if (value && typeof value === "object") Object.values(value).forEach(scanEncoded);
   };
   scanEncoded(json(provenance));
 }
 
-test("managed BuildKit qualifies a scoped SSH mount, cold refusal, warm cache and clean OCI outputs", {timeout: 600000}, async (t) => {
+test("managed BuildKit qualifies SSH mounts, isolated cache and clean outputs", {timeout: 600000}, async (t) => {
   const base = process.env.NDDEV_CI_IMAGE_SSH_FIXTURE_BASE;
-  assert.match(base ?? "", /^[a-zA-Z0-9][a-zA-Z0-9./:_-]*@sha256:[a-f0-9]{64}$/,
+  assert.match(base ?? "", pinnedImage,
     "Supply a digest-pinned fixture base with Cargo, Git, OpenSSH and a Rust linker.");
+  const buildkit = process.env.NDDEV_CI_IMAGE_SSH_FIXTURE_BUILDKIT;
+  assert.match(buildkit ?? "", pinnedImage, "Supply the digest-pinned BuildKit worker image.");
   assert.ok(process.env.BUILDX_BUILDER, "Prepare the managed BuildKit provider first.");
   assert.equal(command("stat", ["-f", "-c", "%T", "/dev/shm"]).toString().trim(), "tmpfs");
   const root = mkdtempSync(path.join(process.env.RUNNER_TEMP ?? "/tmp", "images-ssh-native-"));
@@ -115,7 +154,8 @@ test("managed BuildKit qualifies a scoped SSH mount, cold refusal, warm cache an
   const source = path.join(root, "source"), temporary = path.join(root, "temporary");
   const context = path.join(source, "context"), repo = path.join(root, "dependency");
   const marker = "image-ssh-fixture-" + randomUUID(), socket = path.join(keys, "agent.sock");
-  let env, origin, agent;
+  const cacheMarker = "dependency-cache-" + randomUUID();
+  let env, origin, agent, privateBuilder;
   try {
     const revision = fixtureRepository(repo);
     for (const name of ["read", "host"])
@@ -145,6 +185,9 @@ test("managed BuildKit qualifies a scoped SSH mount, cold refusal, warm cache an
       'dependencies = ["locked-fixture"]\n\n[[package]]\nname = "locked-fixture"\nversion = "0.1.0"\n' +
       'source = "git+' + url + '?rev=' + revision + '#' + revision + '"\n');
     write(context, "src/main.rs", 'fn main() { std::fs::write("/proof", locked_fixture::VALUE).unwrap(); }\n');
+    mkdirSync(path.join(context, "src-warm"));
+    write(context, "src-warm/main.rs",
+      'fn main() { std::fs::write("/proof", format!("{}-warm", locked_fixture::VALUE)).unwrap(); }\n');
     write(context, "Dockerfile", [
       "FROM " + base + " AS build",
       "WORKDIR /work",
@@ -153,8 +196,9 @@ test("managed BuildKit qualifies a scoped SSH mount, cold refusal, warm cache an
       "RUN --mount=type=ssh,id=fixture-read,required=true --mount=type=ssh,id=other,target=/other-agent" +
         " test ! -S /other-agent && CARGO_NET_GIT_FETCH_WITH_CLI=true" +
         " GIT_SSH_COMMAND='ssh -F /dev/null -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/work/known_hosts'" +
-        " cargo fetch --locked",
-      "COPY src/ src/",
+        " cargo fetch --locked # " + cacheMarker,
+      "ARG APP_SOURCE=src",
+      "COPY ${APP_SOURCE}/ src/",
       "RUN --network=none cargo run --quiet --locked --offline",
       "FROM scratch",
       "COPY --from=build /proof /proof",
@@ -172,26 +216,57 @@ test("managed BuildKit qualifies a scoped SSH mount, cold refusal, warm cache an
       GITHUB_SHA: commit(source, "Lock the fixture dependency"), GITHUB_RUN_ID: "403", GITHUB_RUN_ATTEMPT: "1",
       GITHUB_JOB: "image", GITHUB_WORKSPACE: source, RUNNER_TEMP: temporary};
     const mappings = JSON.stringify({"fixture-read": socket, default: socket, other: socket});
-    const prepare = () => Object.assign(env, Object.fromEntries(initialize(env).trim().split("\n").map((line) => {
+    Object.assign(env, Object.fromEntries(initialize(env).trim().split("\n").map((line) => {
       const equal = line.indexOf("=");
       return [line.slice(0, equal), line.slice(equal + 1)];
     })));
-    prepare();
     const mountImage = {name: "locked", context: "context", dockerfile: "context/Dockerfile",
       public_build_args: {}, platform: "linux/amd64", ssh_mount: "fixture-read"};
     const {ssh_mount: _unused, ...plain} = mountImage;
     const plan = {schema: 1, output: "dist/cold",
       images: [{...plain, name: "plain", dockerfile: "context/Plain"}, mountImage]};
+    const build = (value, config = env) => captureBuild(value, config, path.join(root, "plan.json"), markers);
 
     await t.test("missing mount refuses a cold batch and names the image and mount", async () => {
-      await assert.rejects(produce(plan, {...env, NDDEV_CI_IMAGE_SSH_SOCKETS: "{}"}), /Image locked requires SSH mount fixture-read/);
+      const result = await build(plan, {...env, NDDEV_CI_IMAGE_SSH_SOCKETS: "{}"});
+      assert.equal(result.code, 1, result.logs);
+      assert.match(result.logs, /Image locked requires SSH mount fixture-read/);
       assert.equal(existsSync(path.join(source, plan.output)), false);
       assert.equal(origin.connections(), 0);
     });
 
     env.NDDEV_CI_IMAGE_SSH_SOCKETS = mappings;
-    const cold = await produce(plan, env);
+    await t.test("SSH workloads require a dedicated worker and ordinary workloads cannot select it", async () => {
+      const missingBuilder = await build(plan);
+      assert.equal(missingBuilder.code, 1, missingBuilder.logs);
+      assert.match(missingBuilder.logs, /requires the job's dedicated BuildKit builder for SSH mount fixture-read/);
+      assert.equal(existsSync(path.join(source, plan.output)), false);
+      const builder = (id) => command(process.execPath, [entry, "ssh-builder", id], {env}).toString().trim();
+      const name = builder("fixture-read");
+      assert.notEqual(builder("Fixture-Read"), name);
+      command("docker", ["buildx", "create", "--name", name, "--driver", "docker-container",
+        "--driver-opt", "image=" + buildkit, "--driver-opt", "network=host",
+        "--buildkitd-config", fixtureBuilderConfig(root),
+        "--buildkitd-flags", "--allow-insecure-entitlement network.host"]);
+      privateBuilder = name;
+      const ordinary = await build({...plan, images: [plan.images[0]]}, {...env, BUILDX_BUILDER: name});
+      assert.equal(ordinary.code, 1, ordinary.logs);
+      assert.match(ordinary.logs, /Images without an SSH mount require an ordinary BuildKit builder/);
+      assert.equal(existsSync(path.join(source, plan.output)), false);
+      assert.equal(origin.connections(), 0);
+    });
+    const coldBuild = await build(plan);
+    assert.equal(coldBuild.code, 0, coldBuild.logs);
+    assert.ok(coldBuild.logs.includes('building with "' + env.BUILDX_BUILDER + '" instance'));
+    assert.ok(coldBuild.logs.includes('building with "' + privateBuilder + '" instance'));
+    const cold = coldBuild.receipt;
     assert.ok(origin.connections() > 0, "Cold build did not contact the SSH fixture");
+    await t.test("the dependency cache record belongs only to the dedicated worker", () => {
+      const cacheRecords = (builder) => command("docker", ["buildx", "du", "--builder", builder,
+        "--filter", "description~=" + cacheMarker, "--format", "{{.Description}}"]).toString().trim();
+      assert.ok(cacheRecords(privateBuilder).includes(cacheMarker));
+      assert.equal(cacheRecords(env.BUILDX_BUILDER), "");
+    });
     await t.test("cold build uses the exact locked dependency and exports only the intended image data", () => {
       for (const file of ["archive", "load_archive"]) {
         assertCleanArchive(path.join(source, plan.output, cold.images[0][file]), markers, "plain");
@@ -200,22 +275,24 @@ test("managed BuildKit qualifies a scoped SSH mount, cold refusal, warm cache an
       t.diagnostic("Cold fixture revision " + revision + ", OCI index " + cold.images[1].oci_index_digest);
     });
     await origin.close();
-    assert.deepEqual(await produce(plan, {...env, NDDEV_CI_IMAGE_SSH_SOCKETS: undefined, SSH_AUTH_SOCK: undefined}), cold);
+    const replay = await build(plan, {...env, NDDEV_CI_IMAGE_SSH_SOCKETS: undefined, SSH_AUTH_SOCK: undefined});
+    assert.equal(replay.code, 0, replay.logs);
+    assert.deepEqual(replay.receipt, cold);
 
     await t.test("source-only change rebuilds offline after the SSH origin stops", async () => {
-      write(context, "src/main.rs",
-        'fn main() { std::fs::write("/proof", format!("{}-warm", locked_fixture::VALUE)).unwrap(); }\n');
-      const warmTemp = path.join(root, "warm-temporary"); mkdirSync(warmTemp);
-      const warmSource = commit(source, "Change application source only");
       cleanup(env);
-      Object.assign(env, {GITHUB_SHA: warmSource, RUNNER_TEMP: warmTemp});
-      prepare();
-      const warmPlan = {...plan, output: "dist/warm", images: [mountImage]};
-      const warm = await produce(warmPlan, env);
-      assertCleanArchive(path.join(source, warmPlan.output, warm.images[0].archive), markers, "locked-revision-warm");
+      const warmPlan = {...plan, output: "dist/warm",
+        images: [{...mountImage, public_build_args: {APP_SOURCE: "src-warm"}}]};
+      const warm = await build(warmPlan);
+      assert.equal(warm.code, 0, warm.logs);
+      assert.match(warm.logs, /(#\d+) .*cargo fetch --locked[^\r\n]*\r?\n\1 CACHED/);
+      assertCleanArchive(path.join(source, warmPlan.output, warm.receipt.images[0].archive), markers, "locked-revision-warm");
     });
   } finally {
-    try { if (env) cleanup(env); }
+    try {
+      try { if (env) cleanup(env); }
+      finally { if (privateBuilder) command("docker", ["buildx", "rm", "--", privateBuilder]); }
+    }
     finally {
       if (origin) await origin.close();
       if (agent > 1) process.kill(agent, "SIGTERM");
