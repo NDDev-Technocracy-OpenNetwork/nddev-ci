@@ -1,0 +1,226 @@
+import assert from "node:assert/strict";
+import {spawn, spawnSync} from "node:child_process";
+import {randomUUID} from "node:crypto";
+import {once} from "node:events";
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {createServer} from "node:net";
+import {userInfo} from "node:os";
+import path from "node:path";
+import test from "node:test";
+import {zstdDecompressSync} from "node:zlib";
+import {cleanup, initialize, produce} from "../lib/images.mjs";
+
+function command(program, args, options = {}) {
+  const result = spawnSync(program, args, {timeout: 30000, maxBuffer: 16 * 1024 * 1024, ...options});
+  assert.equal(result.status, 0, program + " failed: " + (result.error?.code ?? result.status));
+  return result.stdout;
+}
+
+function commit(cwd, message) {
+  command("git", ["add", "."], {cwd});
+  command("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", message], {cwd});
+  return command("git", ["rev-parse", "HEAD"], {cwd}).toString().trim();
+}
+
+function write(dir, file, data) {
+  writeFileSync(path.join(dir, file), data, {mode: 0o600});
+}
+
+function fixtureRepository(dir) {
+  mkdirSync(dir); mkdirSync(path.join(dir, "src"));
+  command("git", ["init", "-q"], {cwd: dir});
+  write(dir, "Cargo.toml", '[package]\nname = "locked-fixture"\nversion = "0.1.0"\nedition = "2024"\n');
+  write(dir, "src/lib.rs", 'pub const VALUE: &str = "locked-revision";\n');
+  const revision = commit(dir, "Add the locked revision");
+  write(dir, "src/lib.rs", 'pub const VALUE: &str = "branch-tip";\n');
+  assert.notEqual(commit(dir, "Advance beyond the locked revision"), revision);
+  return revision;
+}
+
+function createOrigin(keys, repository, user) {
+  const config = path.join(keys, "sshd.conf");
+  write(keys, "sshd.conf", [
+    "HostKey " + path.join(keys, "host"),
+    "AuthorizedKeysFile " + path.join(keys, "read.pub"),
+    "AllowUsers " + user,
+    "AuthenticationMethods publickey",
+    "DisableForwarding yes",
+    "PermitTTY no",
+    "StrictModes no",
+    "ForceCommand git-upload-pack " + repository,
+  ].join("\n") + "\n");
+  const sessions = new Set();
+  let connections = 0;
+  const server = createServer({pauseOnConnect: true}, (socket) => {
+    connections++;
+    const session = spawn("/usr/sbin/sshd", ["-i", "-f", config], {stdio: [socket, socket, "ignore"]});
+    const exited = new Promise((resolve) => {
+      session.once("error", resolve);
+      session.once("close", resolve);
+    });
+    sessions.add(exited);
+    void exited.then(() => sessions.delete(exited));
+    socket.destroy();
+  });
+  return {
+    server,
+    connections: () => connections,
+    async close() {
+      if (server.listening) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      await Promise.all(sessions);
+    },
+  };
+}
+
+function assertCleanArchive(archive, markers, expectedProof) {
+  const member = (name) => command("tar", ["-xOf", archive, "--", name]);
+  const blob = ({digest}) => member("blobs/sha256/" + digest.slice(7));
+  const json = (desc) => JSON.parse(blob(desc));
+  const index = json(JSON.parse(member("index.json")).manifests[0]);
+  const manifest = json(index.manifests.find((row) => row.platform.os === "linux"));
+  const attestation = json(index.manifests.find((row) => row.platform.os === "unknown"));
+  const scan = (bytes, area) => {
+    assert.ok(markers.every((marker) => !bytes.includes(marker)), "Fixture credential material appeared in " + area);
+  };
+  const config = json(manifest.config);
+  assert.ok(config.history.length > 0);
+  scan(blob(manifest.config), "image config and history");
+  assert.ok(manifest.layers.length > 0);
+  for (const layer of manifest.layers) {
+    assert.match(layer.mediaType, /\+zstd$/);
+    scan(zstdDecompressSync(blob(layer), {maxOutputLength: 16 * 1024 * 1024}), "decompressed layer");
+  }
+  assert.equal(command("tar", ["-I", "zstd", "-xOf", "-", "--", "proof"], {input: blob(manifest.layers.at(-1))}).toString(),
+    expectedProof);
+  const provenance = attestation.layers.find((row) => /^https:\/\/slsa\.dev\/provenance\//.test(
+    row.annotations?.["in-toto.io/predicate-type"] ?? ""));
+  assert.ok(provenance, "Expected the max-mode provenance attestation");
+  scan(blob(provenance), "provenance");
+  const scanEncoded = (value) => {
+    if (typeof value === "string" && value.length >= 24 && /^[A-Za-z0-9+/]+={0,2}$/.test(value))
+      scan(Buffer.from(value, "base64"), "encoded provenance");
+    if (value && typeof value === "object") Object.values(value).forEach(scanEncoded);
+  };
+  scanEncoded(json(provenance));
+}
+
+test("managed BuildKit qualifies a scoped SSH mount, cold refusal, warm cache and clean OCI outputs", {timeout: 600000}, async (t) => {
+  const base = process.env.NDDEV_CI_IMAGE_SSH_FIXTURE_BASE;
+  assert.match(base ?? "", /^[a-zA-Z0-9][a-zA-Z0-9./:_-]*@sha256:[a-f0-9]{64}$/,
+    "Supply a digest-pinned fixture base with Cargo, Git, OpenSSH and a Rust linker.");
+  assert.ok(process.env.BUILDX_BUILDER, "Prepare the managed BuildKit provider first.");
+  assert.equal(command("stat", ["-f", "-c", "%T", "/dev/shm"]).toString().trim(), "tmpfs");
+  const root = mkdtempSync(path.join(process.env.RUNNER_TEMP ?? "/tmp", "images-ssh-native-"));
+  const keys = mkdtempSync("/dev/shm/image-ssh-");
+  const source = path.join(root, "source"), temporary = path.join(root, "temporary");
+  const context = path.join(source, "context"), repo = path.join(root, "dependency");
+  const marker = "image-ssh-fixture-" + randomUUID(), socket = path.join(keys, "agent.sock");
+  let env, origin, agent;
+  try {
+    const revision = fixtureRepository(repo);
+    for (const name of ["read", "host"])
+      command("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", name === "read" ? marker : "fixture-host", "-f", path.join(keys, name)]);
+    const agentSetup = command("ssh-agent", ["-s", "-a", socket]).toString();
+    agent = Number(/SSH_AGENT_PID=(\d+);/.exec(agentSetup)?.[1]);
+    assert.ok(Number.isSafeInteger(agent) && agent > 1);
+    const socketEnv = {...process.env, SSH_AUTH_SOCK: socket};
+    command("ssh-add", [path.join(keys, "read")], {env: socketEnv});
+    const privateLines = readFileSync(path.join(keys, "read"), "utf8").split("\n")
+      .filter((line) => /^[A-Za-z0-9+/]{32,}={0,2}$/.test(line));
+    const publicIdentity = readFileSync(path.join(keys, "read.pub"), "utf8").split(" ")[1];
+    assert.ok(publicIdentity && Buffer.from(privateLines.join(""), "base64").includes(marker), "Expected the synthetic key marker");
+    const markers = [marker, socket, publicIdentity, ["-----BEGIN OPENSSH", "PRIVATE KEY-----"].join(" "), ...privateLines];
+
+    const user = userInfo().username;
+    origin = createOrigin(keys, repo, user);
+    origin.server.listen(0, "127.0.0.1");
+    await once(origin.server, "listening");
+    const port = origin.server.address().port;
+    const url = "ssh://" + user + "@127.0.0.1:" + port + "/dependency.git";
+    mkdirSync(context, {recursive: true}); mkdirSync(temporary); mkdirSync(path.join(context, "src"));
+    write(context, "known_hosts", "[127.0.0.1]:" + port + " " + readFileSync(path.join(keys, "host.pub"), "utf8"));
+    write(context, "Cargo.toml", '[package]\nname = "image-fixture"\nversion = "0.1.0"\nedition = "2024"\n\n' +
+      '[dependencies]\nlocked-fixture = { git = "' + url + '", rev = "' + revision + '" }\n');
+    write(context, "Cargo.lock", 'version = 4\n\n[[package]]\nname = "image-fixture"\nversion = "0.1.0"\n' +
+      'dependencies = ["locked-fixture"]\n\n[[package]]\nname = "locked-fixture"\nversion = "0.1.0"\n' +
+      'source = "git+' + url + '?rev=' + revision + '#' + revision + '"\n');
+    write(context, "src/main.rs", 'fn main() { std::fs::write("/proof", locked_fixture::VALUE).unwrap(); }\n');
+    write(context, "Dockerfile", [
+      "FROM " + base + " AS build",
+      "WORKDIR /work",
+      "COPY Cargo.toml Cargo.lock known_hosts ./",
+      "RUN mkdir src && touch src/main.rs",
+      "RUN --mount=type=ssh,id=fixture-read,required=true --mount=type=ssh,id=other,target=/other-agent" +
+        " test ! -S /other-agent && CARGO_NET_GIT_FETCH_WITH_CLI=true" +
+        " GIT_SSH_COMMAND='ssh -F /dev/null -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/work/known_hosts'" +
+        " cargo fetch --locked",
+      "COPY src/ src/",
+      "RUN --network=none cargo run --quiet --locked --offline",
+      "FROM scratch",
+      "COPY --from=build /proof /proof",
+    ].join("\n") + "\n");
+    write(context, "Plain", [
+      "FROM " + base + " AS check",
+      "COPY known_hosts /fixture-known-hosts",
+      "RUN --mount=type=ssh,id=default,target=/default-agent --mount=type=ssh,id=fixture-read,target=/fixture-agent" +
+        " test ! -S /default-agent && test ! -S /fixture-agent && printf plain > /proof",
+      "FROM scratch",
+      "COPY --from=check /proof /proof",
+    ].join("\n") + "\n");
+    command("git", ["init", "-q"], {cwd: source});
+    env = {...socketEnv, IMAGE_BUILD_NETWORK: "host", IMAGE_BUILD_ARGUMENTS: "", GITHUB_REPOSITORY: "example/image-fixture",
+      GITHUB_SHA: commit(source, "Lock the fixture dependency"), GITHUB_RUN_ID: "403", GITHUB_RUN_ATTEMPT: "1",
+      GITHUB_JOB: "image", GITHUB_WORKSPACE: source, RUNNER_TEMP: temporary};
+    const mappings = JSON.stringify({"fixture-read": socket, default: socket, other: socket});
+    const prepare = () => Object.assign(env, Object.fromEntries(initialize(env).trim().split("\n").map((line) => {
+      const equal = line.indexOf("=");
+      return [line.slice(0, equal), line.slice(equal + 1)];
+    })));
+    prepare();
+    const mountImage = {name: "locked", context: "context", dockerfile: "context/Dockerfile",
+      public_build_args: {}, platform: "linux/amd64", ssh_mount: "fixture-read"};
+    const {ssh_mount: _unused, ...plain} = mountImage;
+    const plan = {schema: 1, output: "dist/cold",
+      images: [{...plain, name: "plain", dockerfile: "context/Plain"}, mountImage]};
+
+    await t.test("missing mount refuses a cold batch and names the image and mount", async () => {
+      await assert.rejects(produce(plan, {...env, NDDEV_CI_IMAGE_SSH_SOCKETS: "{}"}), /Image locked requires SSH mount fixture-read/);
+      assert.equal(existsSync(path.join(source, plan.output)), false);
+      assert.equal(origin.connections(), 0);
+    });
+
+    env.NDDEV_CI_IMAGE_SSH_SOCKETS = mappings;
+    const cold = await produce(plan, env);
+    assert.ok(origin.connections() > 0, "Cold build did not contact the SSH fixture");
+    await t.test("cold build uses the exact locked dependency and exports only the intended image data", () => {
+      for (const file of ["archive", "load_archive"]) {
+        assertCleanArchive(path.join(source, plan.output, cold.images[0][file]), markers, "plain");
+        assertCleanArchive(path.join(source, plan.output, cold.images[1][file]), markers, "locked-revision");
+      }
+      t.diagnostic("Cold fixture revision " + revision + ", OCI index " + cold.images[1].oci_index_digest);
+    });
+    await origin.close();
+    assert.deepEqual(await produce(plan, {...env, NDDEV_CI_IMAGE_SSH_SOCKETS: undefined, SSH_AUTH_SOCK: undefined}), cold);
+
+    await t.test("source-only change rebuilds offline after the SSH origin stops", async () => {
+      write(context, "src/main.rs",
+        'fn main() { std::fs::write("/proof", format!("{}-warm", locked_fixture::VALUE)).unwrap(); }\n');
+      const warmTemp = path.join(root, "warm-temporary"); mkdirSync(warmTemp);
+      const warmSource = commit(source, "Change application source only");
+      cleanup(env);
+      Object.assign(env, {GITHUB_SHA: warmSource, RUNNER_TEMP: warmTemp});
+      prepare();
+      const warmPlan = {...plan, output: "dist/warm", images: [mountImage]};
+      const warm = await produce(warmPlan, env);
+      assertCleanArchive(path.join(source, warmPlan.output, warm.images[0].archive), markers, "locked-revision-warm");
+    });
+  } finally {
+    try { if (env) cleanup(env); }
+    finally {
+      if (origin) await origin.close();
+      if (agent > 1) process.kill(agent, "SIGTERM");
+      rmSync(keys, {recursive: true, force: true});
+      rmSync(root, {recursive: true, force: true});
+    }
+  }
+});

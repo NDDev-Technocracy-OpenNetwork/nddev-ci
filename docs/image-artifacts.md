@@ -32,6 +32,24 @@ registry pushes or arbitrary Buildx flags. Prepared mirrors remain provider
 inputs. Each image gets a unique job reference and exact source/run/attempt
 and build-input labels.
 
+For an image that needs an SSH identity during its build, add
+`"ssh_mount": "dependency-read"` to that image. Omit it for images that
+need no identity. The ID is case-sensitive and uses 1–64 ASCII letters,
+digits, dots, underscores or hyphens, starting with a letter or digit.
+The trusted job sets `NDDEV_CI_IMAGE_SSH_SOCKETS` to a JSON object mapping
+IDs to absolute Unix agent socket paths, for example
+`{"dependency-read":"/run/job/dependency-agent.sock"}`. Use a dedicated agent
+with the scoped read identity and keep it alive until the build ends.
+The plan supplies only the ID. An unconfigured or unusable socket fails a
+fresh batch before any image builds. Completed replay verifies the retained
+artifacts without opening an agent socket.
+
+Use `RUN --mount=type=ssh,id=dependency-read,required=true` on the
+dependency-fetch instruction, with pinned SSH host keys and locked
+dependencies. For Cargo, use `CARGO_NET_GIT_FETCH_WITH_CLI=true` for that
+instruction, then build from the locked dependencies offline. Keep the
+agent and its key outside the context and public build arguments.
+
 One Buildx build exports the canonical OCI archive with SLSA provenance and
 SPDX SBOM. That archive alone is loaded into containerd; native Docker save
 creates the additional transport. Standard tar operations verify the bounded
@@ -53,3 +71,11 @@ references, including after an upload failure or cancellation. It does not
 prune useful layers, remove unrelated references or change deployment state.
 Native qualification is `node --test tests/images-native.mjs` with an
 already prepared BuildKit builder and containerd image store.
+For SSH qualification, run `node --test tests/images-ssh-native.mjs` on a
+managed Linux x64 builder with the host-network entitlement, OpenSSH and
+`/dev/shm` mounted as tmpfs. Set `NDDEV_CI_IMAGE_SSH_FIXTURE_BASE` to a
+digest-pinned builder image with Cargo, Git, an OpenSSH client and a Rust
+linker. The test generates a loopback-only Git origin and a dedicated read
+identity. It checks the cold fetch, missing and omitted mounts, offline
+compilation, warm cache reuse after the Git origin stops, and the emitted
+OCI layers, image history and provenance.
