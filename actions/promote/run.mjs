@@ -26,9 +26,15 @@ export async function main(environment = process.env) {
   });
   const prereleaseFile = input("prerelease-file").trim();
   if (result.state === "ready" && (input("release-metadata") || prereleaseFile || workflows.length > 1 || requestedSha)) {
+    const requiredRecoveryWorkflows = result.recoveredEvidence.map(({workflowPath}) => workflowPath);
     const qualifications = await qualifyWorkflows(github, {repository: environment.GITHUB_REPOSITORY,
       sha: result.sha, workflowPath: workflows[0], branch: source},
-    input("required-workflows"), {waitMinutes: 0, fallbackActorId});
+    input("required-workflows"), {waitMinutes: 0, fallbackActorId, requiredRecoveryWorkflows});
+    for (const evidence of result.recoveredEvidence) {
+      const current = qualifications.find(({workflowPath}) => workflowPath === evidence.workflowPath);
+      if (Object.entries(evidence).some(([key, value]) => current?.[key] !== value))
+        throw new ReleaseError("A newer run or attempt replaced the recovered selection.");
+    }
     if (input("release-metadata") || prereleaseFile) {
       let files = [];
       let parent;
@@ -62,7 +68,8 @@ export async function main(environment = process.env) {
     if (result.state === "ready") {
       await Promise.all([
         ...qualifications.map((qualified, index) =>
-          recheck(github, qualified, {fallbackActorId: index === 0 ? fallbackActorId : undefined})),
+          recheck(github, qualified, {fallbackActorId: index === 0 ? fallbackActorId : undefined,
+            recoveryRequiresFullJob: index === 0})),
         branchSha(github, environment.GITHUB_REPOSITORY, target).then((currentTarget) => {
           if (currentTarget !== result.target_sha)
             throw new ReleaseError(`The ${target} branch moved during promotion qualification.`);

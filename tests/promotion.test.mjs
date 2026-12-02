@@ -224,6 +224,57 @@ test("nothing to promote and nothing checked are their own states", async () => 
   assert.equal((await select(api({ahead: [sha(1)], runs: {}}))).state, "unchecked");
 });
 
+function recoveryApi(history, {current = history[0], complete = true, conclusion = "success"} = {}) {
+  const github = api({ahead: [sha(1)]});
+  const json = github.json;
+  github.json = async (method, route) => {
+    const url = new URL(route, "https://api.invalid");
+    if (url.pathname.endsWith("/workflows/ci.yml/runs") && !url.searchParams.has("head_sha")) {
+      const offset = (Number(url.searchParams.get("page")) - 1) * 100;
+      return {total_count: history.length + (complete ? 0 : 1), workflow_runs: history.slice(offset, offset + 100)};
+    }
+    if (url.pathname.endsWith(`/actions/runs/${current.id}`)) return current;
+    if (url.pathname.endsWith(`/actions/runs/${current.id}/attempts/1/jobs`)) {
+      return {total_count: 1, jobs: [{id: 100, name: "check / full check", head_sha: current.head_sha,
+        run_id: current.id, run_attempt: 1, status: "completed", conclusion}]};
+    }
+    return json(method, route);
+  };
+  return github;
+}
+
+test("promotion recovers a missing exact push from the complete workflow inventory", async () => {
+  const passed = run(sha(1));
+  const history = [passed, ...Array.from({length: 100}, () => run(sha(2)))];
+  const result = await select(recoveryApi(history));
+  assert.equal(result.state, "ready");
+  assert.equal(result.sha, sha(1));
+  assert.equal(result.run_id, passed.id);
+});
+
+test("promotion recovery respects an applicable newer failure or pending run", async () => {
+  const passed = run(sha(1));
+  for (const current of [run(sha(1), {conclusion: "failure"}),
+    run(sha(1), {status: "in_progress", conclusion: null})]) {
+    const result = await select(recoveryApi([current, passed]));
+    assert.equal(result.state, "unchecked");
+    assert.equal(result.skipped[0].state, current.status === "completed" ? "failed" : "pending");
+  }
+});
+
+test("promotion recovery refuses an incomplete inventory or a changed attempt", async () => {
+  const passed = run(sha(1));
+  await assert.rejects(select(recoveryApi([passed], {complete: false})), /inventory .*incomplete/i);
+  await assert.rejects(select(recoveryApi([passed], {current: {...passed, run_attempt: 2}})),
+    /attempt .*changed/i);
+});
+
+test("promotion recovery requires the recovered attempt's own successful full job", async () => {
+  const result = await select(recoveryApi([run(sha(1))], {conclusion: "skipped"}));
+  assert.equal(result.state, "unchecked");
+  assert.equal(result.skipped[0].state, "failed");
+});
+
 test("main ahead of dev and malformed input are refused", async () => {
   await assert.rejects(select(api({ahead: [sha(1)], behind: 1})), /only moves main forward/);
   await assert.rejects(selectPromotion(api({ahead: []}), {repository, workflowPath, source: "dev", target: "dev"}), /two different/);
@@ -520,8 +571,111 @@ function serveGraph(t, github, custom) {
   });
 }
 
+const runList = (workflow_runs) => ({total_count: workflow_runs.length, workflow_runs});
+
+function serveRecovery(t, github, workflow, inventory, handleRun) {
+  return serveGraph(t, github, (request, response) => {
+    assert.equal(request.method, "GET");
+    const route = new URL(request.url, "https://api.invalid");
+    if (route.pathname.endsWith(`/workflows/${workflow}/runs`) && !route.searchParams.has("head_sha")) {
+      response.end(JSON.stringify(runList(inventory())));
+      return true;
+    }
+    return handleRun(route.pathname, response);
+  });
+}
+
+test("promotion recovery checks for newer push evidence beside a trusted fallback", async (t) => {
+  const commit = sha(1);
+  const actor = {id: 27};
+  const fallback = run(commit, {event: "workflow_dispatch", display_title: "Contour hosted fallback",
+    actor, triggering_actor: actor});
+  const newerPush = run(commit);
+  const github = api({ahead: [commit], runs: {[commit]: [fallback]}});
+  let history;
+  const url = await serveRecovery(t, github, "ci.yml", () => history, (pathname, response) => {
+    const selected = [fallback, newerPush].find(({id}) => pathname.endsWith(`/runs/${id}`) ||
+      pathname.endsWith(`/runs/${id}/attempts/1/jobs`));
+    if (!selected) return false;
+    const result = pathname.endsWith("/jobs") ? {total_count: 1, jobs: [{
+      id: 103, name: "check / full check", head_sha: commit, run_id: selected.id,
+      run_attempt: 1, status: "completed", conclusion: "success",
+    }]} : selected;
+    response.end(JSON.stringify(result));
+    return true;
+  });
+  const dir = mkdtempSync(path.join(tmpdir(), "promotion-recovery-fallback-"));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  for (const [name, runs, selected] of [
+    ["pending", [{...newerPush, status: "in_progress", conclusion: null}, fallback]],
+    ["failed", [{...newerPush, conclusion: "failure"}, fallback]],
+    ["push-passed", [newerPush, fallback], newerPush],
+    ["fallback-only", [fallback], fallback],
+    ["conflicting-fallback", [{...fallback, run_attempt: 2}]],
+  ]) {
+    history = runs;
+    const output = path.join(dir, name);
+    const env = {"INPUT_GITHUB-TOKEN": "fixture", NDDEV_BRANCH_FALLBACK_ACTOR_ID: String(actor.id),
+      GITHUB_API_URL: url, GITHUB_REPOSITORY: repository, GITHUB_OUTPUT: output};
+    if (name === "conflicting-fallback") {
+      await assert.rejects(promote(env), /inventories disagree/);
+      assert.equal(existsSync(output), false);
+      continue;
+    }
+    const result = await promote(env);
+    assert.equal(result.run_id, selected?.id, name);
+    assert.equal(readFileSync(output, "utf8"), selected ? `state=ready\nsha=${commit}\n` : "state=unchecked\nsha=\n", name);
+  }
+});
+
+test("promotion recovery refuses contradictory metadata with stable run IDs", async (t) => {
+  const commit = sha(1);
+  const older = run(commit);
+  const newer = run(sha(2), {status: "in_progress", conclusion: null});
+  const github = api({ahead: [commit]});
+  let inventoryReads = 0;
+  const inventory = () => [++inventoryReads === 1 ? newer : {...newer, head_sha: commit}, older];
+  const url = await serveRecovery(t, github, "ci.yml", inventory, (pathname, response) => {
+    if (pathname.endsWith(`/runs/${older.id}/attempts/1/jobs`)) {
+      response.end(JSON.stringify({total_count: 1, jobs: [{id: 100, name: "check / full check",
+        head_sha: commit, run_id: older.id, run_attempt: 1, status: "completed", conclusion: "success"}]}));
+    } else if (pathname.endsWith(`/runs/${older.id}`)) {
+      response.end(JSON.stringify(older));
+    } else return false;
+    return true;
+  });
+  const dir = mkdtempSync(path.join(tmpdir(), "promotion-recovery-conflict-"));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const output = path.join(dir, "output");
+  await assert.rejects(promote({"INPUT_GITHUB-TOKEN": "fixture",
+    GITHUB_API_URL: url, GITHUB_REPOSITORY: repository, GITHUB_OUTPUT: output}), /inventory changed/);
+  assert.equal(existsSync(output), false);
+});
+
+test("promotion recovery preserves an additional workflow's own job contract", async (t) => {
+  const commit = sha(1);
+  const primary = run(commit);
+  const additional = run(commit, {path: ".github/workflows/portable.yml"});
+  const github = graphApi({parents: chain(1), source: commit, target: sha(0), runs: {[commit]: [primary]}});
+  const url = await serveRecovery(t, github, "portable.yml", () => [additional], (pathname, response) => {
+    if (pathname.endsWith(`/runs/${additional.id}/attempts/1/jobs`)) {
+      response.end(JSON.stringify({total_count: 1, jobs: [{id: 101, name: "verify smoke",
+        head_sha: commit, run_id: additional.id, run_attempt: 1, status: "completed", conclusion: "success"}]}));
+    } else if (pathname.endsWith(`/runs/${additional.id}`)) {
+      response.end(JSON.stringify(additional));
+    } else return false;
+    return true;
+  });
+  const dir = mkdtempSync(path.join(tmpdir(), "promotion-recovery-additional-"));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const output = path.join(dir, "output");
+  await promote({"INPUT_GITHUB-TOKEN": "fixture", "INPUT_REQUIRED-WORKFLOWS": "portable.yml",
+    GITHUB_API_URL: url, GITHUB_REPOSITORY: repository, GITHUB_OUTPUT: output});
+  assert.equal(readFileSync(output, "utf8"), `state=ready\nsha=${commit}\n`);
+});
+
 async function assertPromoteBoundary(mode, env, out, expectedSha, onReady) {
-  if (mode === "source-advances") {
+  if (["source-advances", "recovered", "recovered-visible"].includes(mode)) {
     const result = await promote(env);
     assert.equal(result.state, "ready");
     assert.equal(result.sha, expectedSha);
@@ -531,7 +685,7 @@ async function assertPromoteBoundary(mode, env, out, expectedSha, onReady) {
     await assert.rejects(promote(env), /moved during promotion qualification/i);
     assert.equal(existsSync(out), false, "moving target blocks emitting ready output");
   } else {
-    await assert.rejects(promote(env), /No qualification|replaced/i);
+    await assert.rejects(promote(env), /No qualification|replaced|inventories disagree/i);
     assert.equal(existsSync(out), false, "replaced check blocks emitting ready output");
   }
 }
@@ -728,20 +882,49 @@ test("actions/promote with explicit sha enforces metadata, prerelease and rechec
   const bytes = readFileSync(archive);
   const digest = createHash("sha256").update(bytes).digest("hex");
 
-  for (const mode of ["source-advances", "target-moves", "check-replaced"]) {
+  for (const mode of ["source-advances", "target-moves", "check-replaced", "recovered", "recovered-replaced",
+    "recovered-visible", "recovered-visible-replaced", "recovered-visible-job-failed"]) {
     const primary = run(targetCommit);
     const secondary = run(targetCommit, {path: ".github/workflows/portable.yml"});
     let secondaryCalls = 0;
     let artifactFetched = false;
+    let postTransferJobReads = 0;
     const github = graphApi({
       parents: chain(3),
       source: targetCommit,
       target: sha(0),
-      runs: {[targetCommit]: [primary], [newerCommit]: [run(newerCommit)]},
+      runs: {[targetCommit]: mode.startsWith("recovered") ? [] : [primary], [newerCommit]: [run(newerCommit)]},
       extraRuns: {"portable.yml": {[targetCommit]: [secondary], [newerCommit]: [run(newerCommit, {path: ".github/workflows/portable.yml"})]}},
     });
     const prereleaseRefs = [];
     const url = await serveGraph(t, github, async (request, response) => {
+      assert.equal(request.method, "GET");
+      if (mode.startsWith("recovered")) {
+        const route = new URL(request.url, "https://api.invalid");
+        if (route.pathname.endsWith("/workflows/ci.yml/runs")) {
+          if (!route.searchParams.has("head_sha")) {
+            const latest = mode.endsWith("-replaced") && artifactFetched
+              ? {...primary, run_attempt: 2, conclusion: "failure"} : primary;
+            response.end(JSON.stringify(runList([latest])));
+            return true;
+          }
+          if (artifactFetched && mode.startsWith("recovered-visible")) {
+            response.end(JSON.stringify(runList([primary])));
+            return true;
+          }
+        }
+        if (route.pathname.endsWith(`/runs/${primary.id}/attempts/1/jobs`)) {
+          if (artifactFetched) postTransferJobReads++;
+          const conclusion = artifactFetched && mode.endsWith("-job-failed") ? "failure" : "success";
+          response.end(JSON.stringify({total_count: 1, jobs: [{id: 102, name: "check / full check",
+            head_sha: targetCommit, run_id: primary.id, run_attempt: 1, status: "completed", conclusion}]}));
+          return true;
+        }
+        if (route.pathname.endsWith(`/runs/${primary.id}`)) {
+          response.end(JSON.stringify(primary));
+          return true;
+        }
+      }
       if (request.url.startsWith(`/repos/${repository}/actions/runs/${primary.id}/artifacts?`)) {
         response.end(JSON.stringify({
           total_count: 1,
@@ -809,6 +992,8 @@ test("actions/promote with explicit sha enforces metadata, prerelease and rechec
       assert.deepEqual(prereleaseRefs, [targetCommit]);
       assert.ok(secondaryCalls >= 3, "select, qualify and recheck all inspect required workflow");
     });
+    assert.equal(artifactFetched, true, mode);
+    if (mode === "recovered-visible") assert.ok(postTransferJobReads >= 2);
   }
 });
 
