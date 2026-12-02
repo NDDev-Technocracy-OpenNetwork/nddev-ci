@@ -628,7 +628,7 @@ test("promotion recovery preserves an additional workflow's own job contract", a
 });
 
 async function assertPromoteBoundary(mode, env, out, expectedSha, onReady) {
-  if (mode === "source-advances" || mode === "recovered") {
+  if (["source-advances", "recovered", "recovered-visible"].includes(mode)) {
     const result = await promote(env);
     assert.equal(result.state, "ready");
     assert.equal(result.sha, expectedSha);
@@ -638,7 +638,7 @@ async function assertPromoteBoundary(mode, env, out, expectedSha, onReady) {
     await assert.rejects(promote(env), /moved during promotion qualification/i);
     assert.equal(existsSync(out), false, "moving target blocks emitting ready output");
   } else {
-    await assert.rejects(promote(env), /No qualification|replaced/i);
+    await assert.rejects(promote(env), /No qualification|replaced|inventories disagree/i);
     assert.equal(existsSync(out), false, "replaced check blocks emitting ready output");
   }
 }
@@ -835,11 +835,13 @@ test("actions/promote with explicit sha enforces metadata, prerelease and rechec
   const bytes = readFileSync(archive);
   const digest = createHash("sha256").update(bytes).digest("hex");
 
-  for (const mode of ["source-advances", "target-moves", "check-replaced", "recovered", "recovered-replaced"]) {
+  for (const mode of ["source-advances", "target-moves", "check-replaced", "recovered", "recovered-replaced",
+    "recovered-visible", "recovered-visible-replaced", "recovered-visible-job-failed"]) {
     const primary = run(targetCommit);
     const secondary = run(targetCommit, {path: ".github/workflows/portable.yml"});
     let secondaryCalls = 0;
     let artifactFetched = false;
+    let postTransferJobReads = 0;
     const github = graphApi({
       parents: chain(3),
       source: targetCommit,
@@ -852,15 +854,23 @@ test("actions/promote with explicit sha enforces metadata, prerelease and rechec
       assert.equal(request.method, "GET");
       if (mode.startsWith("recovered")) {
         const route = new URL(request.url, "https://api.invalid");
-        if (route.pathname.endsWith("/workflows/ci.yml/runs") && !route.searchParams.has("head_sha")) {
-          const latest = mode === "recovered-replaced" && artifactFetched
-            ? {...primary, run_attempt: 2, conclusion: "failure"} : primary;
-          response.end(JSON.stringify(runList([latest])));
-          return true;
+        if (route.pathname.endsWith("/workflows/ci.yml/runs")) {
+          if (!route.searchParams.has("head_sha")) {
+            const latest = mode.endsWith("-replaced") && artifactFetched
+              ? {...primary, run_attempt: 2, conclusion: "failure"} : primary;
+            response.end(JSON.stringify(runList([latest])));
+            return true;
+          }
+          if (artifactFetched && mode.startsWith("recovered-visible")) {
+            response.end(JSON.stringify(runList([primary])));
+            return true;
+          }
         }
         if (route.pathname.endsWith(`/runs/${primary.id}/attempts/1/jobs`)) {
+          if (artifactFetched) postTransferJobReads++;
+          const conclusion = artifactFetched && mode.endsWith("-job-failed") ? "failure" : "success";
           response.end(JSON.stringify({total_count: 1, jobs: [{id: 102, name: "check / full check",
-            head_sha: targetCommit, run_id: primary.id, run_attempt: 1, status: "completed", conclusion: "success"}]}));
+            head_sha: targetCommit, run_id: primary.id, run_attempt: 1, status: "completed", conclusion}]}));
           return true;
         }
         if (route.pathname.endsWith(`/runs/${primary.id}`)) {
@@ -936,6 +946,7 @@ test("actions/promote with explicit sha enforces metadata, prerelease and rechec
       assert.ok(secondaryCalls >= 3, "select, qualify and recheck all inspect required workflow");
     });
     assert.equal(artifactFetched, true, mode);
+    if (mode === "recovered-visible") assert.ok(postTransferJobReads >= 2);
   }
 });
 
