@@ -60,35 +60,23 @@ network_git() {
   fi
 }
 
-fetch_push_blobs() {
-  local outgoing=$1 base=$2 missing
-  # Pre-push hooks such as Git LFS can inspect ordinary blobs in a partial clone.
-  missing=$(git rev-list --objects --no-object-names --missing=print "$outgoing" "^$base" |
-    sed -n 's/^?//p')
-  if [ -n "$missing" ]; then
-    network_git fetch -q --no-tags --no-write-fetch-head --no-recurse-submodules --no-filter --stdin origin <<< "$missing"
-  fi
-}
-
 git init -q "$folder/repository"
 cd "$folder/repository"
 git remote add origin "git@ssh.github.com:$REPOSITORY.git"
 
 base_ref="refs/remotes/origin/$TARGET"
+# Fetch the entire checked history, including blobs used by pre-push hooks.
+# A server can refuse direct blob requests even when those blobs are in a merge parent.
+network_git fetch -q --no-filter origin "$SHA" "+refs/heads/$TARGET:$base_ref"
 case "$OPERATION" in
 promote)
-  # Fetch the target and checked path so Git can prove the update moves forward.
-  network_git fetch -q --filter=blob:none origin "$SHA" "+refs/heads/$TARGET:$base_ref"
-  fetch_push_blobs "$SHA" "$base_ref"
   network_git push -q origin "$SHA:refs/heads/$TARGET"
   echo "$TARGET is at $SHA."
   ;;
 merge)
-  network_git fetch -q --filter=blob:none origin "+refs/heads/$TARGET:$base_ref" "$SHA"
   git checkout -q --detach "$base_ref"
   git -c user.name=nddev-ci -c user.email=nddev-ci@users.noreply.github.com -c commit.gpgsign=false \
     merge -q --no-ff --no-edit -m "Merge pull request #$NUMBER from $REPOSITORY/$HEAD_BRANCH" "$SHA"
-  fetch_push_blobs HEAD "$base_ref"
   # GitHub rejects a divergent push if the target moves during the merge.
   network_git push -q origin "HEAD:refs/heads/$TARGET"
   echo "Merged pull request #$NUMBER into $TARGET."

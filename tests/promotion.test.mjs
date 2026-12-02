@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { main as promote } from "../actions/promote/run.mjs";
 import { comparisonPageSize, selectPromotion } from "../lib/promotion.mjs";
 import { client, qualify, recheck } from "../lib/qualification.mjs";
@@ -20,7 +20,7 @@ const sha = (n) => n.toString(16).padStart(40, "0");
 const writer = fileURLToPath(new URL("../actions/protected-git/run.sh", import.meta.url));
 const linuxWriter = {skip: process.platform !== "linux" && "The protected Git writer runs on Linux."};
 
-function handoff(t, stalled = "", mode = "promote", missing = "") {
+function handoff(t, stalled = "", mode = "promote") {
   const directory = mkdtempSync(path.join(tmpdir(), "promotion-writer-"));
   t.after(() => rmSync(directory, {recursive: true, force: true}));
   const trace = path.join(directory, "trace");
@@ -30,9 +30,7 @@ set -euo pipefail
 printf '%s\\n' "$*" >> "$TRACE"
 if [ "$1" = init ]; then mkdir -p -- "\${!#}"; fi
 if [ "$1" = "$STALLED" ]; then sleep 2; fi
-if [ "$1" = rev-list ] && [ -n "$MISSING" ]; then printf '?%s\\n' "$MISSING"; fi
 if [ "$1" = fetch ]; then printf '%s\\n' "$GIT_SSH_COMMAND" >> "$TRACE"; fi
-if [[ "$*" == *" --stdin "* ]]; then cat >> "$TRACE"; fi
 `, {mode: 0o700});
   writeFileSync(path.join(directory, "timeout"), `#!/usr/bin/env bash
 set -euo pipefail
@@ -45,7 +43,7 @@ exec /usr/bin/timeout --kill-after=1s 0.5s "$@"
     encoding: "utf8",
     timeout: 6000,
     env: {...process.env, PATH: `${directory}:${process.env.PATH}`, TRACE: trace,
-      STALLED: stalled, MISSING: missing, OPERATION: mode, SHA: sha(1), TARGET: "main", REPOSITORY: repository,
+      STALLED: stalled, OPERATION: mode, SHA: sha(1), TARGET: "main", REPOSITORY: repository,
       NUMBER: "23", HEAD_BRANCH: "topic",
       RUNNER_TEMP: directory, KEY: "fixture\n-----END OPENSSH PRIVATE KEY-----"},
   });
@@ -56,26 +54,62 @@ test("the promotion writer fetches and pushes the exact checked ref without forc
   const result = handoff(t);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.commands, /-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3/);
-  assert.ok(result.commands.includes(`fetch -q --filter=blob:none origin ${sha(1)} +refs/heads/main:refs/remotes/origin/main\n`));
+  assert.ok(result.commands.includes(`fetch -q --no-filter origin ${sha(1)} +refs/heads/main:refs/remotes/origin/main\n`));
   assert.ok(result.commands.includes(`push -q origin ${sha(1)}:refs/heads/main\n`));
   assert.doesNotMatch(result.commands, /--stdin/);
 });
 
-test("the protected writer fetches missing outgoing blobs before push hooks", linuxWriter, (t) => {
-  const missing = sha(2);
-  for (const operation of ["promote", "merge"]) {
-    const result = handoff(t, "", operation, missing);
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    const outgoing = operation === "promote" ? sha(1) : "HEAD";
-    assert.ok(result.commands.includes(`rev-list --objects --no-object-names --missing=print ${outgoing} ^refs/remotes/origin/main\n`));
-    assert.match(result.commands, new RegExp(`fetch -q --no-tags --no-write-fetch-head --no-recurse-submodules --no-filter --stdin origin[^]*\n${missing}\npush -q origin `));
-  }
+test("promotion hydrates blobs reachable only through a merge parent", linuxWriter, (t) => {
+  const directory = mkdtempSync(path.join(tmpdir(), "promotion-partial-clone-"));
+  t.after(() => rmSync(directory, {recursive: true, force: true}));
+  const source = path.join(directory, "source");
+  // A server can advertise commits while refusing requests for unadvertised objects.
+  const env = {...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "protocol.version", GIT_CONFIG_VALUE_0: "0"};
+  const git = (...args) => execFileSync("git", args, {cwd: directory, env, encoding: "utf8"}).trim();
+  git("init", "-q", "-b", "main", source);
+  const sourceGit = (...args) => git("-C", source, ...args);
+  sourceGit("config", "user.name", "Promotion fixture");
+  sourceGit("config", "user.email", "fixture@example.invalid");
+  sourceGit("config", "uploadpack.allowFilter", "true");
+  sourceGit("commit", "-q", "--allow-empty", "-m", "Base");
+  sourceGit("switch", "-q", "-c", "scoped");
+  writeFileSync(path.join(source, "scoped.txt"), "Only the scoped parent has this file.\n");
+  sourceGit("add", "scoped.txt");
+  sourceGit("commit", "-q", "-m", "Scoped file");
+  const blob = sourceGit("rev-parse", "HEAD:scoped.txt");
+  sourceGit("switch", "-q", "-c", "dev", "main");
+  sourceGit("merge", "-q", "-s", "ours", "--no-ff", "-m", "Retain the scoped parent", "scoped");
+  const checked = sourceGit("rev-parse", "HEAD");
+
+  const realGit = execFileSync("sh", ["-c", "command -v git"], {env, encoding: "utf8"}).trim();
+  writeFileSync(path.join(directory, "git"), `#!/usr/bin/env bash
+set -euo pipefail
+if [ "$1" = remote ] && [ "$2" = add ]; then
+  exec "$REAL_GIT" remote add origin "$FIXTURE_ORIGIN"
+fi
+if [ "$1" = push ]; then
+  [ "$(GIT_NO_LAZY_FETCH=1 "$REAL_GIT" cat-file -t "$EXPECTED_BLOB")" = blob ]
+fi
+exec "$REAL_GIT" "$@"
+`, {mode: 0o700});
+  const result = spawnSync("bash", [writer], {
+    cwd: directory,
+    encoding: "utf8",
+    timeout: 30000,
+    env: {...env, PATH: `${directory}:${env.PATH}`, REAL_GIT: realGit,
+      FIXTURE_ORIGIN: pathToFileURL(source).href, EXPECTED_BLOB: blob,
+      OPERATION: "promote", SHA: checked, TARGET: "main", REPOSITORY: repository,
+      RUNNER_TEMP: directory, KEY: "fixture\n-----END OPENSSH PRIVATE KEY-----"},
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(sourceGit("rev-parse", "main"), checked);
 });
 
 test("the merge writer merges the exact checked head and pushes the resulting commit without force", linuxWriter, (t) => {
   const result = handoff(t, "", "merge");
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.ok(result.commands.includes(`fetch -q --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main ${sha(1)}\n`));
+  assert.ok(result.commands.includes(`fetch -q --no-filter origin ${sha(1)} +refs/heads/main:refs/remotes/origin/main\n`));
   assert.ok(result.commands.includes(`merge -q --no-ff --no-edit -m Merge pull request #23 from ${repository}/topic ${sha(1)}\n`));
   assert.ok(result.commands.includes("push -q origin HEAD:refs/heads/main\n"));
 });
