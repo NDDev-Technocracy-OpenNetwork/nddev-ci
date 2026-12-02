@@ -20,10 +20,11 @@ const sha = (n) => n.toString(16).padStart(40, "0");
 const writer = fileURLToPath(new URL("../actions/protected-git/run.sh", import.meta.url));
 const linuxWriter = {skip: process.platform !== "linux" && "The protected Git writer runs on Linux."};
 
-function handoff(t, stalled = "", mode = "promote") {
+function handoff(t, {stalled = "", mode = "promote", missing = "", failBlobFetch = false} = {}) {
   const directory = mkdtempSync(path.join(tmpdir(), "promotion-writer-"));
   t.after(() => rmSync(directory, {recursive: true, force: true}));
   const trace = path.join(directory, "trace");
+  const output = path.join(directory, "output");
   writeFileSync(path.join(directory, "git"), `#!/usr/bin/env bash
 set -euo pipefail
 [ -z "\${KEY+x}" ]
@@ -31,10 +32,21 @@ printf '%s\\n' "$*" >> "$TRACE"
 if [ "$1" = init ]; then mkdir -p -- "\${!#}"; fi
 if [ "$1" = "$STALLED" ]; then sleep 2; fi
 if [ "$1" = fetch ]; then printf '%s\\n' "$GIT_SSH_COMMAND" >> "$TRACE"; fi
+if [ "$1" = rev-list ] && [ -n "$MISSING" ]; then printf '?%s\\n' "$MISSING"; fi
+if [[ "$*" == *" --stdin "* ]]; then
+  cat >> "$TRACE"
+  [ "$FAIL_BLOB_FETCH" = false ]
+fi
+if [[ "$*" == *" --refetch "* ]] && [ "$STALLED" = refetch ]; then sleep 2; fi
 `, {mode: 0o700});
   writeFileSync(path.join(directory, "timeout"), `#!/usr/bin/env bash
 set -euo pipefail
-[ "$1" = --kill-after=5s ] && [ "$2" = 120s ]
+[ "$1" = --kill-after=5s ]
+case "$2" in
+120s | 600s) ;;
+*) exit 2 ;;
+esac
+printf 'timeout %s\\n' "$*" >> "$TRACE"
 shift 2
 exec /usr/bin/timeout --kill-after=1s 0.5s "$@"
 `, {mode: 0o700});
@@ -43,23 +55,39 @@ exec /usr/bin/timeout --kill-after=1s 0.5s "$@"
     encoding: "utf8",
     timeout: 6000,
     env: {...process.env, PATH: `${directory}:${process.env.PATH}`, TRACE: trace,
-      STALLED: stalled, OPERATION: mode, SHA: sha(1), TARGET: "main", REPOSITORY: repository,
+      STALLED: stalled, MISSING: missing, FAIL_BLOB_FETCH: String(failBlobFetch), GITHUB_OUTPUT: output,
+      OPERATION: mode, SHA: sha(1), TARGET: "main", REPOSITORY: repository,
       NUMBER: "23", HEAD_BRANCH: "topic",
       RUNNER_TEMP: directory, KEY: "fixture\n-----END OPENSSH PRIVATE KEY-----"},
   });
-  return {...result, commands: readFileSync(trace, "utf8")};
+  return {...result, commands: readFileSync(trace, "utf8"),
+    output: existsSync(output) ? readFileSync(output, "utf8") : ""};
 }
 
 test("the promotion writer fetches and pushes the exact checked ref without force", linuxWriter, (t) => {
   const result = handoff(t);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.commands, /-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3/);
-  assert.ok(result.commands.includes(`fetch -q --no-filter origin ${sha(1)} +refs/heads/main:refs/remotes/origin/main\n`));
+  assert.ok(result.commands.includes(`fetch -q --filter=blob:none origin ${sha(1)} +refs/heads/main:refs/remotes/origin/main\n`));
   assert.ok(result.commands.includes(`push -q origin ${sha(1)}:refs/heads/main\n`));
   assert.doesNotMatch(result.commands, /--stdin/);
 });
 
-test("promotion hydrates blobs reachable only through a merge parent", linuxWriter, (t) => {
+const fallbackLog = /^Protected Git fetch fallback after the missing blob fetch failed\.$/gm;
+
+test("a successful blob fetch keeps the protected writer on the fast path", linuxWriter, (t) => {
+  for (const mode of ["promote", "merge"]) {
+    const result = handoff(t, {mode, missing: sha(2)});
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.commands, /^timeout --kill-after=5s 120s git fetch .* --stdin origin$/m);
+    assert.ok(result.commands.includes(`\n${sha(2)}\n`), "the fetch receives the missing blob ID");
+    assert.doesNotMatch(result.commands, /--refetch/);
+    assert.doesNotMatch(result.stdout, fallbackLog);
+    assert.equal(result.output, "");
+  }
+});
+
+test("promotion falls back for blobs reachable only through a merge parent", linuxWriter, (t) => {
   const directory = mkdtempSync(path.join(tmpdir(), "promotion-partial-clone-"));
   t.after(() => rmSync(directory, {recursive: true, force: true}));
   const source = path.join(directory, "source");
@@ -103,20 +131,30 @@ exec "$REAL_GIT" "$@"
       RUNNER_TEMP: directory, KEY: "fixture\n-----END OPENSSH PRIVATE KEY-----"},
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(result.stdout.match(fallbackLog)?.length, 1);
   assert.equal(sourceGit("rev-parse", "main"), checked);
 });
 
+test("a stalled full fetch fallback fails at its own deadline without pushing", linuxWriter, (t) => {
+  const result = handoff(t, {stalled: "refetch", missing: sha(2), failBlobFetch: true});
+  assert.equal(result.status, 124, result.stdout + result.stderr);
+  assert.equal(result.stdout.match(fallbackLog)?.length, 1);
+  assert.match(result.commands, /^timeout --kill-after=5s 600s git fetch -q --refetch --no-filter origin /m);
+  assert.doesNotMatch(result.commands, /^push /m);
+  assert.equal(result.output, "failure-reason=protected-git-failed\n");
+});
+
 test("the merge writer merges the exact checked head and pushes the resulting commit without force", linuxWriter, (t) => {
-  const result = handoff(t, "", "merge");
+  const result = handoff(t, {mode: "merge"});
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.ok(result.commands.includes(`fetch -q --no-filter origin ${sha(1)} +refs/heads/main:refs/remotes/origin/main\n`));
+  assert.ok(result.commands.includes(`fetch -q --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main ${sha(1)}\n`));
   assert.ok(result.commands.includes(`merge -q --no-ff --no-edit -m Merge pull request #23 from ${repository}/topic ${sha(1)}\n`));
   assert.ok(result.commands.includes("push -q origin HEAD:refs/heads/main\n"));
 });
 
 for (const operation of ["fetch", "push"]) {
   test(`a stalled promotion ${operation} fails with a bounded, named error`, linuxWriter, (t) => {
-    const result = handoff(t, operation);
+    const result = handoff(t, {stalled: operation});
     assert.equal(result.status, 124, result.stdout + result.stderr);
     assert.ok(result.stdout.includes(`::error title=Protected git ${operation} failed::`));
     if (operation === "fetch") assert.doesNotMatch(result.commands, /^push /m);

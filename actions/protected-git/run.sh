@@ -50,9 +50,10 @@ unset KEY
 export GIT_SSH_COMMAND="ssh -i \"$folder/key\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=\"$known_hosts\" -o HostKeyAlias=github.com -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -p 443"
 
 network_git() {
-  local command=$1 status=0
+  local deadline=$1 command=$2 status=0
+  shift
   printf 'Starting %s git %s.\n' "$OPERATION" "$command"
-  timeout --kill-after=5s 120s git "$@" || status=$?
+  timeout --kill-after=5s "$deadline" git "$@" || status=$?
   if [ "$status" -ne 0 ]; then
     record_reason protected-git-failed
     echo "::error title=Protected git $command failed::Git $command exited with status $status during $OPERATION."
@@ -60,25 +61,42 @@ network_git() {
   fi
 }
 
+fetch_push_blobs() {
+  local outgoing=$1 base=$2 missing
+  # Pre-push hooks such as Git LFS can inspect ordinary blobs in a partial clone.
+  missing=$(git rev-list --objects --no-object-names --missing=print "$outgoing" "^$base" |
+    sed -n 's/^?//p')
+  [ -n "$missing" ] || return 0
+
+  printf 'Starting %s git fetch.\n' "$OPERATION"
+  if timeout --kill-after=5s 120s git fetch -q --no-tags --no-write-fetch-head --no-recurse-submodules --no-filter --stdin origin <<< "$missing"; then
+    return 0
+  fi
+
+  echo 'Protected Git fetch fallback after the missing blob fetch failed.'
+  network_git 600s fetch -q --refetch --no-filter origin "$SHA" "+refs/heads/$TARGET:$base"
+}
+
 git init -q "$folder/repository"
 cd "$folder/repository"
 git remote add origin "git@ssh.github.com:$REPOSITORY.git"
 
 base_ref="refs/remotes/origin/$TARGET"
-# Fetch the entire checked history, including blobs used by pre-push hooks.
-# A server can refuse direct blob requests even when those blobs are in a merge parent.
-network_git fetch -q --no-filter origin "$SHA" "+refs/heads/$TARGET:$base_ref"
 case "$OPERATION" in
 promote)
-  network_git push -q origin "$SHA:refs/heads/$TARGET"
+  network_git 120s fetch -q --filter=blob:none origin "$SHA" "+refs/heads/$TARGET:$base_ref"
+  fetch_push_blobs "$SHA" "$base_ref"
+  network_git 120s push -q origin "$SHA:refs/heads/$TARGET"
   echo "$TARGET is at $SHA."
   ;;
 merge)
+  network_git 120s fetch -q --filter=blob:none origin "+refs/heads/$TARGET:$base_ref" "$SHA"
   git checkout -q --detach "$base_ref"
   git -c user.name=nddev-ci -c user.email=nddev-ci@users.noreply.github.com -c commit.gpgsign=false \
     merge -q --no-ff --no-edit -m "Merge pull request #$NUMBER from $REPOSITORY/$HEAD_BRANCH" "$SHA"
+  fetch_push_blobs HEAD "$base_ref"
   # GitHub rejects a divergent push if the target moves during the merge.
-  network_git push -q origin "HEAD:refs/heads/$TARGET"
+  network_git 120s push -q origin "HEAD:refs/heads/$TARGET"
   echo "Merged pull request #$NUMBER into $TARGET."
   ;;
 esac
