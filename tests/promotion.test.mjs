@@ -573,6 +573,55 @@ function serveGraph(t, github, custom) {
 
 const runList = (workflow_runs) => ({total_count: workflow_runs.length, workflow_runs});
 
+test("promotion recovery checks for newer push evidence beside a trusted fallback", async (t) => {
+  const commit = sha(1);
+  const actor = {id: 27};
+  const fallback = run(commit, {event: "workflow_dispatch", display_title: "Contour hosted fallback",
+    actor, triggering_actor: actor});
+  const newerPush = run(commit);
+  const github = api({ahead: [commit], runs: {[commit]: [fallback]}});
+  let history;
+  const url = await serveGraph(t, github, (request, response) => {
+    assert.equal(request.method, "GET");
+    const route = new URL(request.url, "https://api.invalid");
+    if (route.pathname.endsWith("/workflows/ci.yml/runs") && !route.searchParams.has("head_sha")) {
+      response.end(JSON.stringify(runList(history)));
+      return true;
+    }
+    const selected = [fallback, newerPush].find(({id}) => route.pathname.endsWith(`/runs/${id}`) ||
+      route.pathname.endsWith(`/runs/${id}/attempts/1/jobs`));
+    if (!selected) return false;
+    const result = route.pathname.endsWith("/jobs") ? {total_count: 1, jobs: [{
+      id: 103, name: "check / full check", head_sha: commit, run_id: selected.id,
+      run_attempt: 1, status: "completed", conclusion: "success",
+    }]} : selected;
+    response.end(JSON.stringify(result));
+    return true;
+  });
+  const dir = mkdtempSync(path.join(tmpdir(), "promotion-recovery-fallback-"));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  for (const [name, runs, selected] of [
+    ["pending", [{...newerPush, status: "in_progress", conclusion: null}, fallback]],
+    ["failed", [{...newerPush, conclusion: "failure"}, fallback]],
+    ["push-passed", [newerPush, fallback], newerPush],
+    ["fallback-only", [fallback], fallback],
+    ["conflicting-fallback", [{...fallback, run_attempt: 2}]],
+  ]) {
+    history = runs;
+    const output = path.join(dir, name);
+    const env = {"INPUT_GITHUB-TOKEN": "fixture", NDDEV_BRANCH_FALLBACK_ACTOR_ID: String(actor.id),
+      GITHUB_API_URL: url, GITHUB_REPOSITORY: repository, GITHUB_OUTPUT: output};
+    if (name === "conflicting-fallback") {
+      await assert.rejects(promote(env), /inventories disagree/);
+      assert.equal(existsSync(output), false);
+      continue;
+    }
+    const result = await promote(env);
+    assert.equal(result.run_id, selected?.id, name);
+    assert.equal(readFileSync(output, "utf8"), selected ? `state=ready\nsha=${commit}\n` : "state=unchecked\nsha=\n", name);
+  }
+});
+
 test("promotion recovery refuses contradictory metadata with stable run IDs", async (t) => {
   const commit = sha(1);
   const older = run(commit);
