@@ -573,6 +573,18 @@ function serveGraph(t, github, custom) {
 
 const runList = (workflow_runs) => ({total_count: workflow_runs.length, workflow_runs});
 
+function serveRecovery(t, github, workflow, inventory, handleRun) {
+  return serveGraph(t, github, (request, response) => {
+    assert.equal(request.method, "GET");
+    const route = new URL(request.url, "https://api.invalid");
+    if (route.pathname.endsWith(`/workflows/${workflow}/runs`) && !route.searchParams.has("head_sha")) {
+      response.end(JSON.stringify(runList(inventory())));
+      return true;
+    }
+    return handleRun(route.pathname, response);
+  });
+}
+
 test("promotion recovery checks for newer push evidence beside a trusted fallback", async (t) => {
   const commit = sha(1);
   const actor = {id: 27};
@@ -581,17 +593,11 @@ test("promotion recovery checks for newer push evidence beside a trusted fallbac
   const newerPush = run(commit);
   const github = api({ahead: [commit], runs: {[commit]: [fallback]}});
   let history;
-  const url = await serveGraph(t, github, (request, response) => {
-    assert.equal(request.method, "GET");
-    const route = new URL(request.url, "https://api.invalid");
-    if (route.pathname.endsWith("/workflows/ci.yml/runs") && !route.searchParams.has("head_sha")) {
-      response.end(JSON.stringify(runList(history)));
-      return true;
-    }
-    const selected = [fallback, newerPush].find(({id}) => route.pathname.endsWith(`/runs/${id}`) ||
-      route.pathname.endsWith(`/runs/${id}/attempts/1/jobs`));
+  const url = await serveRecovery(t, github, "ci.yml", () => history, (pathname, response) => {
+    const selected = [fallback, newerPush].find(({id}) => pathname.endsWith(`/runs/${id}`) ||
+      pathname.endsWith(`/runs/${id}/attempts/1/jobs`));
     if (!selected) return false;
-    const result = route.pathname.endsWith("/jobs") ? {total_count: 1, jobs: [{
+    const result = pathname.endsWith("/jobs") ? {total_count: 1, jobs: [{
       id: 103, name: "check / full check", head_sha: commit, run_id: selected.id,
       run_attempt: 1, status: "completed", conclusion: "success",
     }]} : selected;
@@ -628,16 +634,12 @@ test("promotion recovery refuses contradictory metadata with stable run IDs", as
   const newer = run(sha(2), {status: "in_progress", conclusion: null});
   const github = api({ahead: [commit]});
   let inventoryReads = 0;
-  const url = await serveGraph(t, github, (request, response) => {
-    assert.equal(request.method, "GET");
-    const route = new URL(request.url, "https://api.invalid");
-    if (route.pathname.endsWith("/workflows/ci.yml/runs") && !route.searchParams.has("head_sha")) {
-      const latest = ++inventoryReads === 1 ? newer : {...newer, head_sha: commit};
-      response.end(JSON.stringify(runList([latest, older])));
-    } else if (route.pathname.endsWith(`/runs/${older.id}/attempts/1/jobs`)) {
+  const inventory = () => [++inventoryReads === 1 ? newer : {...newer, head_sha: commit}, older];
+  const url = await serveRecovery(t, github, "ci.yml", inventory, (pathname, response) => {
+    if (pathname.endsWith(`/runs/${older.id}/attempts/1/jobs`)) {
       response.end(JSON.stringify({total_count: 1, jobs: [{id: 100, name: "check / full check",
         head_sha: commit, run_id: older.id, run_attempt: 1, status: "completed", conclusion: "success"}]}));
-    } else if (route.pathname.endsWith(`/runs/${older.id}`)) {
+    } else if (pathname.endsWith(`/runs/${older.id}`)) {
       response.end(JSON.stringify(older));
     } else return false;
     return true;
@@ -655,15 +657,11 @@ test("promotion recovery preserves an additional workflow's own job contract", a
   const primary = run(commit);
   const additional = run(commit, {path: ".github/workflows/portable.yml"});
   const github = graphApi({parents: chain(1), source: commit, target: sha(0), runs: {[commit]: [primary]}});
-  const url = await serveGraph(t, github, (request, response) => {
-    assert.equal(request.method, "GET");
-    const route = new URL(request.url, "https://api.invalid");
-    if (route.pathname.endsWith("/workflows/portable.yml/runs") && !route.searchParams.has("head_sha")) {
-      response.end(JSON.stringify(runList([additional])));
-    } else if (route.pathname.endsWith(`/runs/${additional.id}/attempts/1/jobs`)) {
+  const url = await serveRecovery(t, github, "portable.yml", () => [additional], (pathname, response) => {
+    if (pathname.endsWith(`/runs/${additional.id}/attempts/1/jobs`)) {
       response.end(JSON.stringify({total_count: 1, jobs: [{id: 101, name: "verify smoke",
         head_sha: commit, run_id: additional.id, run_attempt: 1, status: "completed", conclusion: "success"}]}));
-    } else if (route.pathname.endsWith(`/runs/${additional.id}`)) {
+    } else if (pathname.endsWith(`/runs/${additional.id}`)) {
       response.end(JSON.stringify(additional));
     } else return false;
     return true;
