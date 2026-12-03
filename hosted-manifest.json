@@ -1,0 +1,1248 @@
+{
+  "schema_version": 1,
+  "technologies": {
+    "actionlint": {
+      "kind": "tool",
+      "source": "https://github.com/rhysd/actionlint/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "1.7.12"
+        }
+      ],
+      "digests": {
+        "1.7.12": {
+          "linux-arm64": {
+            "asset": "actionlint_1.7.12_linux_arm64.tar.gz",
+            "sha256": "325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6"
+          },
+          "linux-x64": {
+            "asset": "actionlint_1.7.12_linux_amd64.tar.gz",
+            "sha256": "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+          }
+        }
+      }
+    },
+    "android-build-tools": {
+      "kind": "toolchain",
+      "source": "https://dl.google.com/android/repository/repository2-3.xml",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "37.0.0"
+        }
+      ],
+      "digests": {
+        "37.0.0": {
+          "darwin-arm64": {
+            "asset": "build-tools_r37_macosx.zip",
+            "sha256": "b5b1ac529028a49f11b596b89d9b34252e0f39388ee7dbd16ae3110f1c9c5722"
+          },
+          "darwin-x64": {
+            "asset": "build-tools_r37_macosx.zip",
+            "sha256": "b5b1ac529028a49f11b596b89d9b34252e0f39388ee7dbd16ae3110f1c9c5722"
+          },
+          "linux-x64": {
+            "asset": "build-tools_r37_linux.zip",
+            "sha256": "01af179347cbcd9c208b7f8171f7b21f6dd1d2f85bcd15e88caa51d5d7b86060"
+          },
+          "win32-x64": {
+            "asset": "build-tools_r37_windows.zip",
+            "sha256": "68075aa319ed8a01cf1a565ed1e61a3c1a801dd49191c35851248dc293c33b1a"
+          }
+        }
+      }
+    },
+    "android-cmake": {
+      "kind": "toolchain",
+      "source": "https://dl.google.com/android/repository/repository2-3.xml",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "4.1.2"
+        },
+        {
+          "role": "compat",
+          "version": "3.22.1"
+        }
+      ],
+      "digests": {
+        "4.1.2": {
+          "darwin-arm64": {
+            "asset": "cmake-4.1.2-darwin.zip",
+            "sha256": "130b80221abda282b96e3669cef5dccf0d916e988e08051f5daccdd03360a1ac"
+          },
+          "darwin-x64": {
+            "asset": "cmake-4.1.2-darwin.zip",
+            "sha256": "130b80221abda282b96e3669cef5dccf0d916e988e08051f5daccdd03360a1ac"
+          },
+          "linux-x64": {
+            "asset": "cmake-4.1.2-linux.zip",
+            "sha256": "46bda18f0f3c28a55f88da4ba05fec21abe3d9bca0a78a8b18d444987b3dc817"
+          },
+          "win32-x64": {
+            "asset": "cmake-4.1.2-windows.zip",
+            "sha256": "3a78ad82a3f3e9e613e255618d2acf1b3c4bdb24ef6e1f9341227cf6fc492a89"
+          }
+        },
+        "3.22.1": {
+          "darwin-arm64": {
+            "asset": "cmake-3.22.1-darwin.zip",
+            "sha256": "c25d4072e70bbae1bfb0483a85c9237e4c7ceebfd67fe77bbe87d79571f0394f"
+          },
+          "darwin-x64": {
+            "asset": "cmake-3.22.1-darwin.zip",
+            "sha256": "c25d4072e70bbae1bfb0483a85c9237e4c7ceebfd67fe77bbe87d79571f0394f"
+          },
+          "linux-x64": {
+            "asset": "cmake-3.22.1-linux.zip",
+            "sha256": "9196644852a978012caf7a4067ba1898debf6cc204c3341562771e31080d6869"
+          },
+          "win32-x64": {
+            "asset": "cmake-3.22.1-windows.zip",
+            "sha256": "c9a9d568452a20cf27d703cb21ef9529dd67bda6be048c4d4b884acb3ac3a2b8"
+          }
+        }
+      }
+    },
+    "android-cmdline-tools": {
+      "kind": "toolchain",
+      "source": "https://dl.google.com/android/repository/repository2-3.xml",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "23.0"
+        }
+      ],
+      "digests": {
+        "23.0": {
+          "darwin-arm64": {
+            "asset": "commandlinetools-mac_arm64-16111833_latest.zip",
+            "sha256": "58da8f215781cc0208743e88b65ae259780c55e7eb40e50373d377cf369232d6"
+          },
+          "darwin-x64": {
+            "asset": "commandlinetools-mac_x86_64-16111833_latest.zip",
+            "sha256": "7e601c04e7173754b3d051a87bb4c3a8243c65a9d7bfa9356ed6499fb8953fa3"
+          },
+          "linux-x64": {
+            "asset": "commandlinetools-linux-16111833_latest.zip",
+            "sha256": "0877a1d048fe4a24efe2eff536ca4223f7adeb58648bb81909d33c446918cfa8"
+          },
+          "win32-x64": {
+            "asset": "commandlinetools-win-16111833_latest.zip",
+            "sha256": "e5885e2e59038c0778a85fc19f01de7ce7c567c105553f7617b936b1e0e87b2b"
+          }
+        }
+      }
+    },
+    "android-ndk": {
+      "kind": "toolchain",
+      "source": "https://dl.google.com/android/repository/repository2-3.xml",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "30.0.16248370"
+        },
+        {
+          "role": "compat",
+          "version": "28.2.13676358"
+        }
+      ],
+      "digests": {
+        "30.0.16248370": {
+          "darwin-arm64": {
+            "asset": "android-ndk-r30-darwin.zip",
+            "sha256": "d125634de97b26deb1e1bb1a562f9d839aa5803d1784a1e414485f5ccbe6739f"
+          },
+          "darwin-x64": {
+            "asset": "android-ndk-r30-darwin.zip",
+            "sha256": "d125634de97b26deb1e1bb1a562f9d839aa5803d1784a1e414485f5ccbe6739f"
+          },
+          "linux-x64": {
+            "asset": "android-ndk-r30-linux.zip",
+            "sha256": "753611f410d002cfcd3f3dc2ef49aad532089d3180b436c060a90bf0fcb64df2"
+          },
+          "win32-x64": {
+            "asset": "android-ndk-r30-windows.zip",
+            "sha256": "b830098aaf18b67a42eb831c404e15e5f2990a474f054ac145b0bc957ac6d729"
+          }
+        },
+        "28.2.13676358": {
+          "darwin-arm64": {
+            "asset": "android-ndk-r28c-darwin.zip",
+            "sha256": "0d4599e8bbf1a1668a0d51a541729b2246360f350018a2081d0b302dbb594f2a"
+          },
+          "darwin-x64": {
+            "asset": "android-ndk-r28c-darwin.zip",
+            "sha256": "0d4599e8bbf1a1668a0d51a541729b2246360f350018a2081d0b302dbb594f2a"
+          },
+          "linux-x64": {
+            "asset": "android-ndk-r28c-linux.zip",
+            "sha256": "dfb20d396df28ca02a8c708314b814a4d961dc9074f9a161932746f815aa552f"
+          },
+          "win32-x64": {
+            "asset": "android-ndk-r28c-windows.zip",
+            "sha256": "6bec98ac2354d8a919760889a1a41d020132e5e8cfa1b1fe51610a72c36a466b"
+          }
+        }
+      }
+    },
+    "android-platform": {
+      "kind": "toolchain",
+      "source": "https://dl.google.com/android/repository/repository2-3.xml",
+      "lines": [
+        {
+          "role": "held",
+          "version": "37.0"
+        }
+      ],
+      "digests": {
+        "37.0": {
+          "darwin-arm64": {
+            "asset": "platform-37.0_r02.zip",
+            "sha256": "840b23e827f96e64aea4c89a1194aac3dc5f6bad37edb231c5c795d890330e8d"
+          },
+          "darwin-x64": {
+            "asset": "platform-37.0_r02.zip",
+            "sha256": "840b23e827f96e64aea4c89a1194aac3dc5f6bad37edb231c5c795d890330e8d"
+          },
+          "linux-x64": {
+            "asset": "platform-37.0_r02.zip",
+            "sha256": "840b23e827f96e64aea4c89a1194aac3dc5f6bad37edb231c5c795d890330e8d"
+          },
+          "win32-x64": {
+            "asset": "platform-37.0_r02.zip",
+            "sha256": "840b23e827f96e64aea4c89a1194aac3dc5f6bad37edb231c5c795d890330e8d"
+          }
+        }
+      }
+    },
+    "android-platform-tools": {
+      "kind": "toolchain",
+      "source": "https://dl.google.com/android/repository/repository2-3.xml",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "37.0.3"
+        }
+      ],
+      "digests": {
+        "37.0.3": {
+          "darwin-arm64": {
+            "asset": "platform-tools_r37.0.3-darwin.zip",
+            "sha256": "df21339b9371fef9b19264404338dc686f59a88a1dce634b963da344909001d6"
+          },
+          "darwin-x64": {
+            "asset": "platform-tools_r37.0.3-darwin.zip",
+            "sha256": "df21339b9371fef9b19264404338dc686f59a88a1dce634b963da344909001d6"
+          },
+          "linux-x64": {
+            "asset": "platform-tools_r37.0.3-linux.zip",
+            "sha256": "214548146cadb2ca3508143d8a1d4be4c59de5bb837253e3ede89ed74cf450d1"
+          },
+          "win32-x64": {
+            "asset": "platform-tools_r37.0.3-win.zip",
+            "sha256": "89d108360a3bf2924d3bea837239edaccc22fd6ff5befd3787c4348a9fe4f09d"
+          }
+        }
+      }
+    },
+    "betterleaks": {
+      "kind": "tool",
+      "source": "https://github.com/betterleaks/betterleaks/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "1.10.1"
+        }
+      ],
+      "digests": {
+        "1.10.1": {
+          "darwin-arm64": {
+            "asset": "betterleaks_1.10.1_darwin_arm64.tar.gz",
+            "sha256": "ca91eb3b006f15478411f235b5e2712fb15cea74f6701ebadc2364efe0af1403"
+          },
+          "darwin-x64": {
+            "asset": "betterleaks_1.10.1_darwin_x64.tar.gz",
+            "sha256": "1ae2e3885d161918d8ad2e911e205e73f0d9ffba52c85b38126586c52d355ef4"
+          },
+          "linux-arm64": {
+            "asset": "betterleaks_1.10.1_linux_arm64.tar.gz",
+            "sha256": "62a63199f9f61a6b5e5a6f58f048493db20fbc8c770014f4d903a4d97886e1bf"
+          },
+          "linux-x64": {
+            "asset": "betterleaks_1.10.1_linux_x64.tar.gz",
+            "sha256": "c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e"
+          }
+        }
+      }
+    },
+    "buildkit": {
+      "kind": "toolchain",
+      "source": "https://github.com/moby/buildkit/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "0.35.1"
+        }
+      ],
+      "digests": {
+        "0.35.1": {
+          "oci": {
+            "asset": "moby/buildkit:v0.35.1",
+            "sha256": "baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c"
+          }
+        }
+      }
+    },
+    "buildx": {
+      "kind": "toolchain",
+      "source": "https://github.com/docker/buildx/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "0.39.1"
+        }
+      ],
+      "digests": {
+        "0.39.1": {
+          "darwin-arm64": {
+            "asset": "buildx-v0.39.1.darwin-arm64",
+            "sha256": "7a7f10602f0826d36b046e8db012b4cbfaa4ba56f9d2a5d374fe5bb7ae864fc4"
+          },
+          "darwin-x64": {
+            "asset": "buildx-v0.39.1.darwin-amd64",
+            "sha256": "52f6c18ba57d1d103aaaecd9c38087af124909c83aa8aa66fd6f130fc6c0619d"
+          },
+          "linux-arm64": {
+            "asset": "buildx-v0.39.1.linux-arm64",
+            "sha256": "05c88e0f9152825e609a1cdb391faf14d5f94d23d071eaecb87bae69d98da8b8"
+          },
+          "linux-x64": {
+            "asset": "buildx-v0.39.1.linux-amd64",
+            "sha256": "903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4"
+          },
+          "win32-arm64": {
+            "asset": "buildx-v0.39.1.windows-arm64.exe",
+            "sha256": "2edf4093a6eefc56c140a00b781c332e0654591e5952d7f13a8dd8353a9a57e1"
+          },
+          "win32-x64": {
+            "asset": "buildx-v0.39.1.windows-amd64.exe",
+            "sha256": "4a665d2c71f6f87a42313cb8847b8e834e2dfb1626a1b57fcdbaacf41a6c8387"
+          }
+        }
+      }
+    },
+    "bun": {
+      "kind": "toolchain",
+      "source": "https://github.com/oven-sh/bun/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "1.4.5"
+        }
+      ],
+      "digests": {
+        "1.4.5": {
+          "darwin-arm64": {
+            "asset": "bun-darwin-aarch64.zip",
+            "sha256": "b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10",
+            "id": 766782467,
+            "size": 39827261
+          },
+          "darwin-x64": {
+            "asset": "bun-darwin-x64.zip",
+            "sha256": "a4972e778cce4b6a194d7d289f326aa61576d71d80b7a53e9da2f3739566e5fd",
+            "id": 766782470,
+            "size": 43473769
+          },
+          "linux-arm64": {
+            "asset": "bun-linux-aarch64.zip",
+            "sha256": "18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84",
+            "id": 766782468,
+            "size": 51133631
+          },
+          "linux-x64": {
+            "asset": "bun-linux-x64.zip",
+            "sha256": "94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb",
+            "id": 766782581,
+            "size": 51336055
+          },
+          "win32-arm64": {
+            "asset": "bun-windows-aarch64.zip",
+            "sha256": "41f57d49c3c6811888d9633c569e40b4eb1f7e92b5e5336e3abd3af03187d77a",
+            "id": 766783310,
+            "size": 49051344
+          },
+          "win32-x64": {
+            "asset": "bun-windows-x64.zip",
+            "sha256": "815ab45ec7f549abf87e6869584b506eab088e24225683957b7e150b47d6de30",
+            "id": 766783153,
+            "size": 54437990
+          }
+        }
+      }
+    },
+    "committed": {
+      "kind": "tool",
+      "source": "https://github.com/crate-ci/committed/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "1.1.12"
+        }
+      ],
+      "digests": {
+        "1.1.12": {
+          "linux-arm64": {
+            "asset": "committed-v1.1.12-aarch64-unknown-linux-musl.tar.gz",
+            "sha256": "2077f9fa0157f3e0bfa7273327aa26c793d05b16620e046e499a982dd6fd2e7c"
+          },
+          "linux-x64": {
+            "asset": "committed-v1.1.12-x86_64-unknown-linux-musl.tar.gz",
+            "sha256": "9a860b0a557bc842df663ce923213ff36f077ae2783f8db3123738823279387f"
+          }
+        }
+      }
+    },
+    "dart": {
+      "kind": "toolchain",
+      "source": "https://storage.googleapis.com/dart-archive/channels/stable/release/latest/VERSION",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "3.14.1"
+        },
+        {
+          "role": "compat",
+          "version": "3.14.0"
+        }
+      ],
+      "digests": {
+        "3.14.1": {
+          "darwin-arm64": {
+            "asset": "dartsdk-macos-arm64-release.zip",
+            "sha256": "b670699f921bf307c3f2754b56349863ee9b2878661bcd446b50b90296e11311"
+          },
+          "darwin-x64": {
+            "asset": "dartsdk-macos-x64-release.zip",
+            "sha256": "3d440c968d4c1bb21c6d57eb1e3e364cea687899daef46b7cc99f07d328caaae"
+          },
+          "linux-arm64": {
+            "asset": "dartsdk-linux-arm64-release.zip",
+            "sha256": "c6e5581d478ac43ecf7d7028798b1bd10aef509f5e351184c755ec7eeeb1bea9"
+          },
+          "linux-x64": {
+            "asset": "dartsdk-linux-x64-release.zip",
+            "sha256": "759bed01e0aeb50e1a0b0a19474ba5c80c6087ce1d37b3214e475c81a44430e8"
+          },
+          "win32-arm64": {
+            "asset": "dartsdk-windows-arm64-release.zip",
+            "sha256": "aca7650ed190f87446930893fa84442d90b5039d0b7e06e21318ed0cf7ddaddb"
+          },
+          "win32-x64": {
+            "asset": "dartsdk-windows-x64-release.zip",
+            "sha256": "fb2550f71e3408f2a69ff6ee29573f341991a927f8bc9ad0601dd3c9b19945c8"
+          }
+        },
+        "3.14.0": {
+          "darwin-arm64": {
+            "asset": "dartsdk-macos-arm64-release.zip",
+            "sha256": "84ce7e50f18a724d6a29b33af5c4a16b160e9fb64622e12d575b3c9e3420509b"
+          },
+          "darwin-x64": {
+            "asset": "dartsdk-macos-x64-release.zip",
+            "sha256": "91fff6ade4d81e02a4b568a6f5bfa037756fbfa1cc911c998e006b166547c05f"
+          },
+          "linux-arm64": {
+            "asset": "dartsdk-linux-arm64-release.zip",
+            "sha256": "2bb9a19418ced8d9f5cc9e7faa2dcbbc7dc93882b287b8cd8db859efa191c888"
+          },
+          "linux-x64": {
+            "asset": "dartsdk-linux-x64-release.zip",
+            "sha256": "90f7fd75fe21e16437778df882f280910d9bbd4809c90024f21de82435dded1d"
+          },
+          "win32-arm64": {
+            "asset": "dartsdk-windows-arm64-release.zip",
+            "sha256": "5460cde618b8b3096cedd8da0837c8491d771713588f92d40fc3d2cd99d49674"
+          },
+          "win32-x64": {
+            "asset": "dartsdk-windows-x64-release.zip",
+            "sha256": "9364024364325137b0db4cbfd36b178dd76ade7ec2f496846fc1e7e5bea6a681"
+          }
+        }
+      }
+    },
+    "dotnet": {
+      "kind": "toolchain",
+      "source": "https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "11.0.100"
+        }
+      ],
+      "digests": {
+        "11.0.100": {
+          "darwin-arm64": {
+            "asset": "dotnet-sdk-11.0.100-osx-arm64.tar.gz",
+            "sha256": "a2e6635ffec544e9a7a98bde44d75bfbc71b2c19b33c3c088774ef2498edf380"
+          },
+          "darwin-x64": {
+            "asset": "dotnet-sdk-11.0.100-osx-x64.tar.gz",
+            "sha256": "7e2adb537cf3259e75261c6a2f45e4aeb461e4974573ae8ffb7b1b70f0e652f1"
+          },
+          "linux-arm64": {
+            "asset": "dotnet-sdk-11.0.100-linux-arm64.tar.gz",
+            "sha256": "699951697c76af6ba714fbbe9b45372d1f189d00f303a67ba2e90d53acf630b2"
+          },
+          "linux-x64": {
+            "asset": "dotnet-sdk-11.0.100-linux-x64.tar.gz",
+            "sha256": "6fdb8822f47ccdba28f507dcd5d92e632d5b99cd27908d6838f0cc575be33baf"
+          },
+          "win32-arm64": {
+            "asset": "dotnet-sdk-11.0.100-win-arm64.zip",
+            "sha256": "f9a271f91ea25a65f7eb742269b0881f657ff35b2b485016d27e2cc7b27c1969"
+          },
+          "win32-x64": {
+            "asset": "dotnet-sdk-11.0.100-win-x64.zip",
+            "sha256": "ae800f1fa1a6428e0d7c740bb745d9414f15334118c51e246dab9850b738fadd"
+          }
+        }
+      }
+    },
+    "flutter+dart": {
+      "kind": "toolchain",
+      "source": "https://storage.googleapis.com/flutter_infra_release/releases/releases_linux.json",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "3.50.1"
+        }
+      ],
+      "digests": {
+        "3.50.1": {
+          "darwin-arm64": {
+            "asset": "flutter_macos_arm64_3.50.1-stable.zip",
+            "sha256": "872883d49965e0cc1d8e477d2d87f2f45930d13f94b34889e53783586f04c715"
+          },
+          "darwin-x64": {
+            "asset": "flutter_macos_3.50.1-stable.zip",
+            "sha256": "5c3d3bbabc8edd58eb98605047c59c31a82895cfe7d119318d0f62cdbd5d47ed"
+          },
+          "linux-x64": {
+            "asset": "flutter_linux_3.50.1-stable.tar.xz",
+            "sha256": "4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62cdb92678"
+          },
+          "win32-x64": {
+            "asset": "flutter_windows_3.50.1-stable.zip",
+            "sha256": "33c1e3d4dd08f1136ddb9c7976cfd2b0ab20296f1565b78ba176a4cbb4e140eb"
+          }
+        }
+      }
+    },
+    "go": {
+      "kind": "toolchain",
+      "source": "https://go.dev/dl/?mode=json",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "1.27.4"
+        }
+      ],
+      "digests": {
+        "1.27.4": {
+          "darwin-arm64": {
+            "asset": "go1.27.4.darwin-arm64.tar.gz",
+            "sha256": "91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4",
+            "size": 68231011
+          },
+          "darwin-x64": {
+            "asset": "go1.27.4.darwin-amd64.tar.gz",
+            "sha256": "2b799377704ef12db39bd254995d5c348c9cc8d86562ca817724390e56c38f43",
+            "size": 71756705
+          },
+          "linux-arm64": {
+            "asset": "go1.27.4.linux-arm64.tar.gz",
+            "sha256": "3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92",
+            "size": 67129258
+          },
+          "linux-x64": {
+            "asset": "go1.27.4.linux-amd64.tar.gz",
+            "sha256": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840",
+            "size": 70680823
+          },
+          "win32-arm64": {
+            "asset": "go1.27.4.windows-arm64.zip",
+            "sha256": "9e7a72565792b8ab370b37ac9ac109799237abacb39ff2f541c438b963c0cc64",
+            "size": 75172694
+          },
+          "win32-x64": {
+            "asset": "go1.27.4.windows-amd64.zip",
+            "sha256": "178ab98950ac69ab25069307dc6ade79f3816e414cce95b4da166a115cde1e7e",
+            "size": 79077744
+          }
+        }
+      }
+    },
+    "grype": {
+      "kind": "tool",
+      "source": "https://github.com/anchore/grype/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "0.122.1"
+        }
+      ],
+      "digests": {
+        "0.122.1": {
+          "linux-arm64": {
+            "asset": "grype_0.122.1_linux_arm64.tar.gz",
+            "sha256": "819e5be3d9516432fedb7b6b56df7306c3a16607606dfc05826eefbb00e471da"
+          },
+          "linux-x64": {
+            "asset": "grype_0.122.1_linux_amd64.tar.gz",
+            "sha256": "f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538",
+            "id": 763662038,
+            "size": 32723797
+          }
+        }
+      }
+    },
+    "jdk": {
+      "kind": "toolchain",
+      "source": "https://api.adoptium.net/v3/info/available_releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "27.0.1.1"
+        },
+        {
+          "role": "compat",
+          "version": "25.0.5.1"
+        }
+      ],
+      "digests": {
+        "27.0.1.1": {
+          "darwin-arm64": {
+            "asset": "OpenJDK27U-jdk_aarch64_mac_hotspot_27.0.1.1_4.tar.gz",
+            "sha256": "bd5ff11de5e247372e8b27df700938bd02fe8fe81e24cd297e1daeb027d3151b",
+            "size": 138176968
+          },
+          "linux-arm64": {
+            "asset": "OpenJDK27U-jdk_aarch64_linux_hotspot_27.0.1.1_4.tar.gz",
+            "sha256": "fc6986815165fc9506eb6a01ace00942f5c91c993102355ab01cea3e2de9736d",
+            "size": 141655252
+          },
+          "linux-x64": {
+            "asset": "OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz",
+            "sha256": "005e57ee860978acfeeff1be2b30f770664fe2b941e9b803c61c76992086d107",
+            "size": 142746421
+          },
+          "win32-x64": {
+            "asset": "OpenJDK27U-jdk_x64_windows_hotspot_27.0.1.1_4.zip",
+            "sha256": "e3e9ac4d0f9213ae8b79021063bcfe3111aabf42b94b9a28e836fe75e719fd87",
+            "size": 142778498
+          }
+        },
+        "25.0.5.1": {
+          "darwin-arm64": {
+            "asset": "OpenJDK25U-jdk_aarch64_mac_hotspot_25.0.5.1_2.tar.gz",
+            "sha256": "248353ea41be39d5d2c1c67c7ce0ae4d1668966aacd0c5308464bc1be42f677b",
+            "size": 136452381
+          },
+          "darwin-x64": {
+            "asset": "OpenJDK25U-jdk_x64_mac_hotspot_25.0.5.1_2.tar.gz",
+            "sha256": "b4b96fb7b9babd1b4faab1238e1835d0d7dd77b0690d220643c749a9ac00db36",
+            "size": 120339006
+          },
+          "linux-arm64": {
+            "asset": "OpenJDK25U-jdk_aarch64_linux_hotspot_25.0.5.1_2.tar.gz",
+            "sha256": "c37879e0d08eeb1baa69fcbb7758cd455b7b1c0ceab1e2a136ccb1713c530984",
+            "size": 140197557
+          },
+          "linux-x64": {
+            "asset": "OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz",
+            "sha256": "760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0",
+            "size": 141362230
+          },
+          "win32-x64": {
+            "asset": "OpenJDK25U-jdk_x64_windows_hotspot_25.0.5.1_2.zip",
+            "sha256": "849d380ab0a64d9098e7d3a2de28beb73841c3b255c8284f019ccd8748c5eb5b",
+            "size": 141295462
+          }
+        }
+      }
+    },
+    "jscpd": {
+      "kind": "tool",
+      "source": "https://github.com/kucherenko/jscpd/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "5.4.3"
+        }
+      ],
+      "digests": {
+        "5.4.3": {
+          "linux-arm64": {
+            "asset": "jscpd-linux-arm64-musl.tar.gz",
+            "sha256": "f363875348817f8e999ca090266b1265ba29322d6b5d1f6280aa0d136ab1ca9e"
+          },
+          "linux-x64": {
+            "asset": "jscpd-linux-x64-musl.tar.gz",
+            "sha256": "291452d6005e3fa17b531552bf76f87ff85bc4ae31533e0c17a7997f84079868"
+          }
+        }
+      }
+    },
+    "just": {
+      "kind": "toolchain",
+      "source": "https://github.com/casey/just/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "1.59.0"
+        }
+      ],
+      "digests": {
+        "1.59.0": {
+          "darwin-arm64": {
+            "asset": "just-1.59.0-aarch64-apple-darwin.tar.gz",
+            "sha256": "6574cea774ed4cae12e24b6aa11857de33e80dab4667cf628fd5840df96a2a9d",
+            "id": 643129724,
+            "size": 2174952,
+            "binary_size": 5171888,
+            "binary_sha256": "dd760b653ab24afb6e11bb4c2de423f75085d2eea751f8e1d51058074052ecdd"
+          },
+          "darwin-x64": {
+            "asset": "just-1.59.0-x86_64-apple-darwin.tar.gz",
+            "sha256": "036ead9df9bc31dbae9934ae3b4236ed124d0bafcffd33439460ae084d5c9cb7",
+            "id": 643131819,
+            "size": 2357655,
+            "binary_size": 5727912,
+            "binary_sha256": "800786f88539439a3ee3be97cfa2ef7b1a399adc6f4235f311f8e6a1afee4be4"
+          },
+          "linux-arm64": {
+            "asset": "just-1.59.0-aarch64-unknown-linux-musl.tar.gz",
+            "sha256": "23871b1702bfd550fb5f901778fd4290ecf2ee034a45a889fbe96d89b188086d",
+            "id": 642950086,
+            "size": 2343258,
+            "binary_size": 5729456,
+            "binary_sha256": "c6a42651abc5ea8518aa4054d7236267e4259e9543e5ae65051bbcc6aa462cff"
+          },
+          "linux-x64": {
+            "asset": "just-1.59.0-x86_64-unknown-linux-musl.tar.gz",
+            "sha256": "409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e",
+            "id": 642949555,
+            "size": 2572537,
+            "binary_size": 6500496,
+            "binary_sha256": "50cd9b4a47c26a2570a0cca1bf86a106290b1cd35b131630696f63b9fbd1400d"
+          },
+          "win32-arm64": {
+            "asset": "just-1.59.0-aarch64-pc-windows-msvc.zip",
+            "sha256": "a72808bc8f8028c25aaae87cf26405d2bd85d2769a779380b344c69607216971",
+            "id": 643132438,
+            "size": 2098112,
+            "binary_size": 5016064,
+            "binary_sha256": "4f54ce81fc2c99094be22bf3a0e28aff106ab7d92ff286f3979bee54e3b03f48"
+          },
+          "win32-x64": {
+            "asset": "just-1.59.0-x86_64-pc-windows-msvc.zip",
+            "sha256": "9c5463e2d0974e31bee71346aa5cbf19167de1585a4abc1bae7b3b04604ea9c0",
+            "id": 643131303,
+            "size": 2292448,
+            "binary_size": 5922304,
+            "binary_sha256": "146c26ccfe1e40fadb59183cf8bc17d46c0cdf1bd1e43e52cca686cef0c44627"
+          }
+        }
+      }
+    },
+    "kingfisher": {
+      "kind": "tool",
+      "source": "https://github.com/mongodb/kingfisher/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "2.20.0"
+        }
+      ],
+      "digests": {
+        "2.20.0": {
+          "linux-arm64": {
+            "asset": "kingfisher-linux-arm64.tgz",
+            "sha256": "245c34ee00caf24bffe9fed54a23bcb617fe95a0755ff881ef7d2c869f9d4ad7"
+          },
+          "linux-x64": {
+            "asset": "kingfisher-linux-x64.tgz",
+            "sha256": "825a5e89cdf6c0d52e85bf029061f76ad6ba7cc6e55406c6eb9f68572ee6b774"
+          }
+        }
+      }
+    },
+    "node": {
+      "kind": "toolchain",
+      "source": "https://nodejs.org/dist/index.json",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "26.13.1"
+        }
+      ],
+      "digests": {
+        "26.13.1": {
+          "darwin-arm64": {
+            "asset": "node-v26.13.1-darwin-arm64.tar.xz",
+            "sha256": "af6202f5370a3a5209e85dc543758dfd9f44c8726626a236730cd603a67a8559"
+          },
+          "darwin-x64": {
+            "asset": "node-v26.13.1-darwin-x64.tar.xz",
+            "sha256": "2693310b2820f9350d29524f21344e1c623875bab773457d55b2aceb9670716f"
+          },
+          "linux-arm64": {
+            "asset": "node-v26.13.1-linux-arm64.tar.xz",
+            "sha256": "89e1853138db51e8b82d3e98ba9c0d3f2956a28e5e55ea1b7e12d25aae92d5dd"
+          },
+          "linux-x64": {
+            "asset": "node-v26.13.1-linux-x64.tar.xz",
+            "sha256": "5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864"
+          },
+          "win32-arm64": {
+            "asset": "node-v26.13.1-win-arm64.zip",
+            "sha256": "181ebe431b90787113a9e4fc80d38ce86d37888a353a0386de44d2872e48cb97"
+          },
+          "win32-x64": {
+            "asset": "node-v26.13.1-win-x64.zip",
+            "sha256": "e2edda75bfb089654705cf65a13b58933bfd5f57148e8ebda916f58a2474f1f7"
+          }
+        }
+      }
+    },
+    "oasdiff": {
+      "kind": "tool",
+      "source": "https://github.com/oasdiff/oasdiff/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "1.41.0"
+        }
+      ],
+      "digests": {
+        "1.41.0": {
+          "linux-arm64": {
+            "asset": "oasdiff_1.41.0_linux_arm64.tar.gz",
+            "sha256": "8d4b8ddd467440885675db918e229ab8db330111c6428eb864e7eb766a7f4071"
+          },
+          "linux-x64": {
+            "asset": "oasdiff_1.41.0_linux_amd64.tar.gz",
+            "sha256": "96365453163118e6503eb71742643d9ee67f91aedbaadd1a1ce9c6213e3b71c7"
+          }
+        }
+      }
+    },
+    "osv-scanner": {
+      "kind": "tool",
+      "source": "https://github.com/google/osv-scanner/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "2.7.1"
+        }
+      ],
+      "digests": {
+        "2.7.1": {
+          "darwin-arm64": {
+            "asset": "osv-scanner_darwin_arm64",
+            "sha256": "b22c02877a811c8f78956e8643efa554932b7378f590d13f8e97d4e9448a29f3",
+            "id": 726165290,
+            "size": 55745714
+          },
+          "darwin-x64": {
+            "asset": "osv-scanner_darwin_amd64",
+            "sha256": "b8420d5485ba792626315f1bf9a5a2046e971d38eea75bf9090c38852dbc3b1b",
+            "id": 726165293,
+            "size": 59352784
+          },
+          "linux-arm64": {
+            "asset": "osv-scanner_linux_arm64",
+            "sha256": "983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81",
+            "id": 726165576,
+            "size": 54198432
+          },
+          "linux-x64": {
+            "asset": "osv-scanner_linux_amd64",
+            "sha256": "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8",
+            "id": 726165286,
+            "size": 58187936
+          },
+          "win32-arm64": {
+            "asset": "osv-scanner_windows_arm64.exe",
+            "sha256": "5f3998b55c9268f8468502bbcb60645038fd5b145ee5e685e6ae2a32e923afc7",
+            "id": 726165609,
+            "size": 54770176
+          },
+          "win32-x64": {
+            "asset": "osv-scanner_windows_amd64.exe",
+            "sha256": "7121dcf420aefbbf89a7f0050c4d3094e079ff93afd334dfc96f16b02ec85800",
+            "id": 726165294,
+            "size": 59462656
+          }
+        }
+      }
+    },
+    "poutine": {
+      "kind": "tool",
+      "source": "https://github.com/boostsecurityio/poutine/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "1.1.6"
+        }
+      ],
+      "digests": {
+        "1.1.6": {
+          "linux-arm64": {
+            "asset": "poutine_Linux_arm64.tar.gz",
+            "sha256": "460c90300c6329106b551c150682d12e457365f6436a6cbbd08fe79eb9a98131"
+          },
+          "linux-x64": {
+            "asset": "poutine_Linux_x86_64.tar.gz",
+            "sha256": "abde716599a65608b023a69ed9316e5f083a7bca48612151c2720835883757ea"
+          }
+        }
+      }
+    },
+    "python": {
+      "kind": "toolchain",
+      "source": "https://www.python.org/api/v2/downloads/release/",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "3.15.2"
+        },
+        {
+          "role": "compat",
+          "version": "3.14.10"
+        },
+        {
+          "role": "compat",
+          "version": "3.12.16"
+        },
+        {
+          "role": "compat",
+          "version": "3.13.18"
+        }
+      ],
+      "digests": {
+        "3.15.2": {
+          "darwin-arm64": {
+            "asset": "python-3.15.2-macos11.pkg",
+            "sha256": "2c6104475535b720b45774c68b0dfc9fcca2235353cf9ff81e05488f89845396"
+          },
+          "darwin-x64": {
+            "asset": "python-3.15.2-macos11.pkg",
+            "sha256": "2c6104475535b720b45774c68b0dfc9fcca2235353cf9ff81e05488f89845396"
+          },
+          "linux-arm64": {
+            "asset": "Python-3.15.2.tar.xz",
+            "sha256": "8b5536d280142ecf6cdfe15d12a21ba1c65e300bbf7b28a8d0cdb849575797de"
+          },
+          "linux-x64": {
+            "asset": "Python-3.15.2.tar.xz",
+            "sha256": "8b5536d280142ecf6cdfe15d12a21ba1c65e300bbf7b28a8d0cdb849575797de"
+          },
+          "win32-arm64": {
+            "asset": "python-3.15.2-arm64.exe",
+            "sha256": "a3957667a6305f0fa4c5ce6c73def927ddcad36190b9e27eb4a04e1a9a153c93"
+          },
+          "win32-x64": {
+            "asset": "python-3.15.2-amd64.exe",
+            "sha256": "06e225a228191b0f4d1dcf6905fbb21bf9f6970d13a2ec63137ab9bee76f15aa"
+          }
+        },
+        "3.14.10": {
+          "darwin-arm64": {
+            "asset": "python-3.14.10-macos11.pkg",
+            "sha256": "286c7018aa2730f6747ca433dccdc2b31be45f078a9ea0ffa44d5f06368fd2d7"
+          },
+          "darwin-x64": {
+            "asset": "python-3.14.10-macos11.pkg",
+            "sha256": "286c7018aa2730f6747ca433dccdc2b31be45f078a9ea0ffa44d5f06368fd2d7"
+          },
+          "linux-arm64": {
+            "asset": "Python-3.14.10.tar.xz",
+            "sha256": "de414a57119abef52784d8993e341d53aed635fc2b05c2607d9f98a2c5b72032"
+          },
+          "linux-x64": {
+            "asset": "Python-3.14.10.tar.xz",
+            "sha256": "de414a57119abef52784d8993e341d53aed635fc2b05c2607d9f98a2c5b72032"
+          },
+          "win32-arm64": {
+            "asset": "python-3.14.10-arm64.exe",
+            "sha256": "5b9547e4edae2f6fb2fbfec5e26cf91b4ea191e3b07f7727d5a2c5c2cca93ed3"
+          },
+          "win32-x64": {
+            "asset": "python-3.14.10-amd64.exe",
+            "sha256": "92480239264744fe0386a1bd8275786fefa126e3129e56a68e22b52c73329965"
+          }
+        },
+        "3.12.16": {
+          "linux-arm64": {
+            "asset": "Python-3.12.16.tar.xz",
+            "sha256": "b5796915dc45ff745cfb4e990a7e7c93d6f546328a102ce31448d69ebc37575c"
+          },
+          "linux-x64": {
+            "asset": "Python-3.12.16.tar.xz",
+            "sha256": "b5796915dc45ff745cfb4e990a7e7c93d6f546328a102ce31448d69ebc37575c"
+          }
+        },
+        "3.13.18": {
+          "linux-arm64": {
+            "asset": "Python-3.13.18.tar.xz",
+            "sha256": "abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68"
+          },
+          "linux-x64": {
+            "asset": "Python-3.13.18.tar.xz",
+            "sha256": "abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68"
+          }
+        }
+      }
+    },
+    "ruby": {
+      "kind": "toolchain",
+      "source": "https://cache.ruby-lang.org/pub/ruby/index.txt",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "4.0.10"
+        }
+      ],
+      "digests": {
+        "4.0.10": {
+          "darwin-arm64": {
+            "asset": "ruby-4.0.10.tar.gz",
+            "sha256": "b53eef3371fa5d3e3b74340edcd015f06d5d8853968d4e539a5264fce41ed9f1"
+          },
+          "darwin-x64": {
+            "asset": "ruby-4.0.10.tar.gz",
+            "sha256": "b53eef3371fa5d3e3b74340edcd015f06d5d8853968d4e539a5264fce41ed9f1"
+          },
+          "linux-arm64": {
+            "asset": "ruby-4.0.10.tar.gz",
+            "sha256": "b53eef3371fa5d3e3b74340edcd015f06d5d8853968d4e539a5264fce41ed9f1"
+          },
+          "linux-x64": {
+            "asset": "ruby-4.0.10.tar.gz",
+            "sha256": "b53eef3371fa5d3e3b74340edcd015f06d5d8853968d4e539a5264fce41ed9f1"
+          },
+          "win32-x64": {
+            "asset": "rubyinstaller-4.0.10-1-x64.exe",
+            "sha256": "c32cc62e2d2e28d386393c709c5c2903afbb6b8e9ac4cba94acceafa2b25bdf8"
+          }
+        }
+      }
+    },
+    "rust": {
+      "kind": "toolchain",
+      "source": "https://static.rust-lang.org/dist/channel-rust-stable.toml",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "1.100.0"
+        }
+      ],
+      "digests": {
+        "1.100.0": {
+          "darwin-arm64": {
+            "asset": "rust-1.100.0-aarch64-apple-darwin.tar.xz",
+            "sha256": "68ba729fe20df0f74309ef55ffbe518fc982177f327651b06112ef11e8e1de0d"
+          },
+          "darwin-x64": {
+            "asset": "rust-1.100.0-x86_64-apple-darwin.tar.xz",
+            "sha256": "7669d8521e663c012d3f44081b5419112f329cafd5cfbdd3b9c24c14ba9eadbb"
+          },
+          "linux-arm64": {
+            "asset": "rust-1.100.0-aarch64-unknown-linux-gnu.tar.xz",
+            "sha256": "a21f6a21818df07c1e2e7addb570af5444b3fa9dd61e3a207f4fb1c5a5e665c9"
+          },
+          "linux-x64": {
+            "asset": "rust-1.100.0-x86_64-unknown-linux-gnu.tar.xz",
+            "sha256": "98ee6bec240e1cfe944f17e7092412dc5ef6e008484bb668c6936d35a7d15acd"
+          },
+          "win32-arm64": {
+            "asset": "rust-1.100.0-aarch64-pc-windows-msvc.tar.xz",
+            "sha256": "7b3cdff0f00579c4810502cd6c2670630ed59071d7ba641b775cb4572d67b002"
+          },
+          "win32-x64": {
+            "asset": "rust-1.100.0-x86_64-pc-windows-msvc.tar.xz",
+            "sha256": "8c9dabd0a03ebb9d9b8f64fc5298b22ce3c5de7c80e38a075fcc6d81a0e1e7ec"
+          }
+        }
+      }
+    },
+    "shellcheck": {
+      "kind": "tool",
+      "source": "https://github.com/koalaman/shellcheck/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "0.11.0"
+        }
+      ],
+      "digests": {
+        "0.11.0": {
+          "linux-arm64": {
+            "asset": "shellcheck-v0.11.0.linux.aarch64.tar.gz",
+            "sha256": "68a8133197a50beb8803f8d42f9908d1af1c5540d4bb05fdfca8c1fa47decefc"
+          },
+          "linux-x64": {
+            "asset": "shellcheck-v0.11.0.linux.x86_64.tar.gz",
+            "sha256": "b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6"
+          }
+        }
+      }
+    },
+    "syft": {
+      "kind": "tool",
+      "source": "https://github.com/anchore/syft/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "1.57.2"
+        }
+      ],
+      "digests": {
+        "1.57.2": {
+          "linux-arm64": {
+            "asset": "syft_1.57.2_linux_arm64.tar.gz",
+            "sha256": "8efe605309c98798e1ee0cffdcf8c05ca26819b4cd44c0b03650f1e963e9bdb6"
+          },
+          "linux-x64": {
+            "asset": "syft_1.57.2_linux_amd64.tar.gz",
+            "sha256": "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b",
+            "id": 756262255,
+            "size": 31486443
+          }
+        }
+      }
+    },
+    "trivy": {
+      "kind": "tool",
+      "source": "https://github.com/aquasecurity/trivy/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "0.76.2"
+        }
+      ],
+      "digests": {
+        "0.76.2": {
+          "linux-arm64": {
+            "asset": "trivy_0.76.2_Linux-ARM64.tar.gz",
+            "sha256": "ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3"
+          },
+          "linux-x64": {
+            "asset": "trivy_0.76.2_Linux-64bit.tar.gz",
+            "sha256": "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf",
+            "id": 713401165,
+            "size": 52714130
+          }
+        }
+      }
+    },
+    "trufflehog": {
+      "kind": "tool",
+      "source": "https://github.com/trufflesecurity/trufflehog/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "3.100.0"
+        }
+      ],
+      "digests": {
+        "3.100.0": {
+          "linux-arm64": {
+            "asset": "trufflehog_3.100.0_linux_arm64.tar.gz",
+            "sha256": "aa61657049229ae523e8455fcbba87dff57b0a2ba6bdb391a38cf75e6d4016dd"
+          },
+          "linux-x64": {
+            "asset": "trufflehog_3.100.0_linux_amd64.tar.gz",
+            "sha256": "b2d85eba59865e98f45c9fc9f77d2c6d62df529fdd5755af121304ea5a7cecbb"
+          }
+        }
+      }
+    },
+    "uv": {
+      "kind": "toolchain",
+      "source": "https://github.com/astral-sh/uv/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "0.13.10"
+        }
+      ],
+      "digests": {
+        "0.13.10": {
+          "darwin-arm64": {
+            "asset": "uv-aarch64-apple-darwin.tar.gz",
+            "sha256": "e419bf07533bdbf48795fc793601c834dd79db57a8c49ce8e25cfe3a8639958d",
+            "id": 788884643,
+            "size": 14700626
+          },
+          "darwin-x64": {
+            "asset": "uv-x86_64-apple-darwin.tar.gz",
+            "sha256": "153e03197588204c04fc4c81cc4bafbfa4280222a385e4ee36a87aeec0ae63b4",
+            "id": 788884988,
+            "size": 17489953
+          },
+          "linux-arm64": {
+            "asset": "uv-aarch64-unknown-linux-gnu.tar.gz",
+            "sha256": "14590f644805a6234ffe071154340669e38137f38e60aa9629690119704107d2",
+            "id": 788884668,
+            "size": 16275135
+          },
+          "linux-x64": {
+            "asset": "uv-x86_64-unknown-linux-gnu.tar.gz",
+            "sha256": "bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c",
+            "id": 788885027,
+            "size": 17113138
+          },
+          "win32-arm64": {
+            "asset": "uv-aarch64-pc-windows-msvc.zip",
+            "sha256": "f223bcd3fa010174ffeeb885cc1d5334bb81388640c65baa5b8b42b47017337e",
+            "id": 788884655,
+            "size": 15841571
+          },
+          "win32-x64": {
+            "asset": "uv-x86_64-pc-windows-msvc.zip",
+            "sha256": "297b3881fe1adfb922becc2c1613202abb41dc83ea5ff43d472aa087ca1f8683",
+            "id": 788885003,
+            "size": 15641577
+          }
+        }
+      }
+    },
+    "zizmor": {
+      "kind": "tool",
+      "source": "https://github.com/zizmorcore/zizmor/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "1.33.1"
+        }
+      ],
+      "digests": {
+        "1.33.1": {
+          "linux-arm64": {
+            "asset": "zizmor-aarch64-unknown-linux-gnu.tar.gz",
+            "sha256": "aa487c792a7cbbe86e4f8dccd3b66de33b3b51813c090aaa0842d7ea08a3fc35"
+          },
+          "linux-x64": {
+            "asset": "zizmor-x86_64-unknown-linux-gnu.tar.gz",
+            "sha256": "3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43"
+          }
+        }
+      }
+    }
+  }
+}

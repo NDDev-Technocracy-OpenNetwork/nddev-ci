@@ -8,6 +8,22 @@ Copy a caller from [examples](examples) and replace `RELEASE_COMMIT` and `RELEAS
 with the commit SHA and tag of the [latest release](https://github.com/NDDev-Technocracy-OpenNetwork/nddev-ci/releases/latest).
 Let Renovate or Dependabot update the pin. Each workflow and action declaration documents its inputs.
 
+## Runner modes
+
+[check.yml](.github/workflows/check.yml) and [recipe.yml](.github/workflows/recipe.yml) accept
+`mode: auto` (the default), `contour`, or `public-hosted`.
+
+- **Contour** runs on managed runners. The protected registry snapshot selects versions from the
+  managed SDK. Supply the snapshot inputs described below.
+- **Public hosted** runs on GitHub-hosted runners. The library release includes
+  [hosted-manifest.json](hosted-manifest.json), which supplies the task runner, SDKs, check tools,
+  security scanners and image builder. A project can select SDKs by name. The
+  [public caller](examples/public-ci.yml) needs only the release commit and the names of its SDKs.
+
+Auto selects the managed path for private repositories and the hosted path for public repositories.
+An approved private GitHub-hosted fallback uses the hosted manifest for tool setup. Explicit
+version inputs are still available for projects that need to select a particular accepted line.
+
 ## Entry points
 
 | Workflow | Purpose |
@@ -303,9 +319,7 @@ All four job-needed technology kinds are installable and checkable from `NDDEV_C
   `*-version` inputs are checked against the snapshot's accepted lines.
 - `tool`: `tools` accepts bare registry names when a snapshot is present; managed runners take
   verified tools (`just`, merge-stop tools, daily security scanners and `osv-scanner`) from their
-  managed tool cache, preferring the snapshot's accepted versions and falling back strictly within
-  `RUNNER_TOOL_CACHE` when no explicit version was requested and the runner SDK carries another
-  verified generation.
+  managed tool cache at the exact version selected from the snapshot.
 - `image`: `image.yml` checks Dockerfile base images (OS, toolchain and service container images)
   and `# syntax=` directives against the snapshot, and `actions/image-builder` verifies managed
   Buildx and hosted BuildKit/Buildx inputs against it.
@@ -313,10 +327,11 @@ All four job-needed technology kinds are installable and checkable from `NDDEV_C
   under `.github/actions` are checked against the snapshot's pinned `commit` SHAs, and actions can
   be materialized directly from snapshot commits.
 
-On GitHub-hosted runners, callers pass explicit inputs (`just-version`, `tool-pins`,
-`buildx-version`, `buildkit-image` and SDK version inputs); unmigrated public callers temporarily
-fall back to the isolated hosted-only compatibility module (`lib/hosted-compat-pins.mjs`), which
-refuses execution on managed runners.
+Bare names select the latest line. Explicit selections on the previous accepted line succeed
+and emit a notice with the latest version. Compatibility, LTS and held lines are still accepted.
+The hosted manifest uses schema 1 and carries only public upstream entries. Refresh it with
+`node tools/sync-hosted-manifest.mjs /path/to/technologies.toml` and add `--check` to compare the
+committed file with the same input. Verified asset metadata is kept for the exact accepted version.
 
 For a pull request or a push to `dev`, `check.yml` runs the protected technology registry check
 when a protected registry commit is selected. On a private single-job Linux x64 managed check with

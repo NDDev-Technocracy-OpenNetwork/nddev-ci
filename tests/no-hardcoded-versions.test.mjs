@@ -3,14 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import {
-  hostedBetterleaksVersion,
-  hostedImageBuilderPin,
-  hostedJustPin,
-  hostedMergeStopPins,
-  hostedOsvScannerPins,
-  hostedSecurityToolPins,
-} from "../lib/hosted-compat-pins.mjs";
+import { loadRegistrySource, resolveToolDigest } from "../lib/registry-resolve.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const read = (rel) => readFileSync(path.join(root, rel), "utf8");
@@ -43,23 +36,33 @@ const reusableWorkflows = [
 
 test("reusable library files hold zero hardcoded tool/SDK/image versions or binary SHA-256 digests", () => {
   assert.equal(existsSync(path.join(root, "actions/recipe/just.json")), false, "actions/recipe/just.json must be removed");
+  assert.equal(existsSync(path.join(root, "lib/hosted-compat-pins.mjs")), false);
 
   const actionFiles = walk(path.join(root, "actions")).filter((rel) => /\.(yml|yaml|mjs|json)$/.test(rel));
   const libFiles = walk(path.join(root, "lib"))
-    .filter((rel) => rel.endsWith(".mjs") && rel !== "lib/hosted-compat-pins.mjs");
+    .filter((rel) => rel.endsWith(".mjs"));
 
   const forbiddenPatterns = [
     [/^\s*(?:TRUFFLEHOG|KINGFISHER|OSV_SCANNER|SYFT|GRYPE|TRIVY|BETTERLEAKS|POUTINE|ACTIONLINT|ZIZMOR|COMMITTED|SHELLCHECK|JSCPD)_(?:VERSION|SHA256_[A-Z0-9]+):\s*["']?[0-9a-f]/m, "hardcoded tool version or SHA-256 env pin"],
     [/^\s*version:\s*v?\d+\.\d+\.\d+\s*$/m, "hardcoded action tool version input"],
     [/moby\/buildkit:v?\d+\.\d+\.\d+@sha256:[0-9a-f]{64}/, "hardcoded BuildKit image pin"],
     [/\bbetterleaksVersion\s*=\s*["']\d+\.\d+\.\d+["']/, "hardcoded betterleaks version constant"],
-    [/\bscannerPins\s*=\s*Object\.freeze/, "hardcoded osv-scanner pins outside hosted-compat-pins.mjs"],
+    [/["'`][a-f0-9]{64}["'`]/, "hardcoded SHA-256 digest"],
+    [/["'`]v?\d+\.\d+\.\d+(?:\.\d+)?(?:[+-][0-9A-Za-z.-]+)?["'`]/, "hardcoded tool or SDK version"],
   ];
 
   for (const rel of [...reusableWorkflows, ...actionFiles, ...libFiles]) {
     const content = read(rel);
     for (const [pattern, label] of forbiddenPatterns) {
-      assert.doesNotMatch(content, pattern, `${rel} contains ${label}`);
+      // The OCI format, repository release numbering and loopback are protocol values.
+      const source = label === "hardcoded tool or SDK version" && rel.endsWith(".mjs")
+        ? content.replace(/(imageLayoutVersion !== )"1\.0\.0"/g, "$1formatVersion")
+          .replace(/(initial = |initial: input\("initial-version"\) \|\| )"0\.1\.0"/g, "$1initialVersion")
+          .replaceAll('"127.0.0.1"', "loopback")
+        : content;
+      if (label === "hardcoded tool or SDK version" && !rel.endsWith(".mjs")) continue;
+      const match = source.match(pattern);
+      assert.equal(match?.[0], undefined, `${rel} contains ${label}`);
     }
   }
 });
@@ -77,7 +80,7 @@ test("every preparation reusable workflow receives protected registry input ahea
     const text = read(wf);
     assert.match(text, /^      registry-commit:$/m, `${wf} declares registry-commit`);
     assert.match(text, /^      REGISTRY_SNAPSHOT_FIRST:$/m, `${wf} declares REGISTRY_SNAPSHOT_FIRST secret`);
-    assert.match(text, /environment:\s*\$\{\{ inputs\.registry-commit != '' && format\('registry-input-\{0\}', inputs\.registry-commit\) \|\| '' \}\}/, `${wf} binds registry-input environment`);
+    assert.match(text, /environment:\s*\$\{\{ (?:inputs\.mode != 'public-hosted' && github\.event\.repository\.private && )?inputs\.registry-commit != '' && format\('registry-input-\{0\}', inputs\.registry-commit\) \|\| '' \}\}/, `${wf} binds registry-input environment`);
   }
 
   // Inside actions/prepare, registry-input runs strictly ahead of frontend, hosted-sdk and image-builder.
@@ -102,16 +105,12 @@ test("every preparation reusable workflow receives protected registry input ahea
   }
 });
 
-test("managed runners are strictly blocked from reading hosted compatibility pins", () => {
-  const managedEnv = { RUNNER_ENVIRONMENT: "self-hosted" };
-  for (const fn of [
-    hostedJustPin,
-    hostedOsvScannerPins,
-    hostedMergeStopPins,
-    hostedSecurityToolPins,
-    hostedImageBuilderPin,
-    hostedBetterleaksVersion,
-  ]) {
-    assert.throws(() => fn(managedEnv), /Managed runners cannot read hosted compatibility pins/);
-  }
+test("managed jobs require their protected snapshot while hosted jobs receive the release manifest", () => {
+  assert.throws(() => loadRegistrySource({RUNNER_ENVIRONMENT: "self-hosted"}), /requires NDDEV_CI_REGISTRY_SNAPSHOT/);
+  assert.throws(() => loadRegistrySource({SDK_RUNNER_ENVIRONMENT: "github-hosted", SDK_MANAGED: "true"}),
+    /requires NDDEV_CI_REGISTRY_SNAPSHOT/);
+  assert.throws(() => loadRegistrySource({NDDEV_CI_REGISTRY_SNAPSHOT: "relative"}), /must be an absolute path/);
+  const hosted = loadRegistrySource({RUNNER_ENVIRONMENT: "github-hosted"});
+  assert.equal(hosted.schema_version, 1);
+  assert.match(resolveToolDigest(hosted, "just", {target: "linux-x64"}).sha256, /^[a-f0-9]{64}$/);
 });

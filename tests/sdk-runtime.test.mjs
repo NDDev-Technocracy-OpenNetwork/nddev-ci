@@ -6,22 +6,24 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { main, verify } from "../actions/hosted-sdk/run.mjs";
+import { writeSdkRegistry } from "./fixtures/sdk-registry.mjs";
 
 test("the actual SDK phase scripts work without a Node SDK on PATH", () => {
   const action = readFileSync(new URL("../actions/hosted-sdk/action.yml", import.meta.url), "utf8");
-  const steps = [...action.matchAll(/uses: \$\/actions\/hosted-sdk-step[\s\S]*?\n        step: (\w+)/g)]
+  const steps = [...action.matchAll(/uses: \$\/actions\/hosted-sdk-step[\s\S]*?\n        step: ([\w-]+)/g)]
     .map((match) => match[1]);
-  assert.deepEqual(steps, ["validate", "bun", "flutter", "dart", "android", "verify"]);
+  assert.deepEqual(steps, ["validate", "bun", "flutter", "dart", "android", "osv-scanner", "verify"]);
   assert.doesNotMatch(action, /actions\/github-script/);
   const helperAction = readFileSync(new URL("../actions/hosted-sdk-step/action.yml", import.meta.url), "utf8");
   assert.match(helperAction, /using: node24/);
   const entry = fileURLToPath(new URL("../actions/hosted-sdk-step/run.mjs", import.meta.url));
   const root = mkdtempSync(path.join(tmpdir(), "sdk-action-runtime-"));
   try {
+    const snapshot = writeSdkRegistry(root);
     for (const phase of ["validate", "verify"]) {
       const output = path.join(root, `${phase}.out`);
       const result = spawnSync(process.execPath, [entry], {encoding: "utf8", env: {...process.env, PATH: "", Path: "",
-        INPUT_STEP: phase,
+        INPUT_STEP: phase, NDDEV_CI_REGISTRY_SNAPSHOT: snapshot,
         SDK_RUNNER_ENVIRONMENT: "self-hosted", SDK_MANAGED: "true", SDK_NODE_VERSION: "", SDK_PYTHON_VERSION: "",
         SDK_BUN_VERSION: "", SDK_UV_VERSION: "", SDK_RUST_VERSION: "", SDK_JAVA_VERSION: "", SDK_GO_VERSION: "",
         SDK_FLUTTER_VERSION: "", SDK_DART_VERSION: "", SDK_DOTNET_VERSION: "", SDK_RUBY_VERSION: "",
@@ -67,6 +69,7 @@ test("a complete Rust profile verifies requested components and targets for the 
   if (components.includes("rust-src")) requested.push("rust-src");
   const root = mkdtempSync(path.join(tmpdir(), "managed-rust-sdk-"));
   try {
+    environment.NDDEV_CI_REGISTRY_SNAPSHOT = writeSdkRegistry(root, {rust: [environment.SDK_RUST_VERSION]});
     assert.throws(() => verify({...environment, RUSTUP_TOOLCHAIN: "0.0.0",
       SDK_RUST_COMPONENTS: "rustfmt"}), /selected rust/);
     const receipt = verify({...environment,
@@ -94,6 +97,7 @@ test("a present compiler cannot issue a receipt for a missing Rust component or 
   assert.ok(target, "The CI profile must expose an uninstalled target for the negative case.");
   const root = mkdtempSync(path.join(tmpdir(), "managed-rust-sdk-missing-"));
   try {
+    environment.NDDEV_CI_REGISTRY_SNAPSHOT = writeSdkRegistry(root, {rust: [environment.SDK_RUST_VERSION]});
     for (const [key, missing] of [["SDK_RUST_COMPONENTS", component], ["SDK_RUST_TARGETS", target]]) {
       const output = path.join(root, key + ".out"), variables = path.join(root, key + ".env");
       assert.throws(() => main("verify", {...environment, [key]: missing,
@@ -111,10 +115,12 @@ test("a present compiler cannot issue a receipt for a missing Rust component or 
   } finally { rmSync(root, {recursive: true, force: true}); }
 });
 
-test("Java verification checks the installed runtime build rather than only its update", () => {
+test("Java verification checks the installed runtime build rather than only its update", (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "java-sdk-"));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
   if (process.platform === "win32" && process.arch === "arm64") {
     assert.throws(() => verify({...process.env, SDK_RUNNER_ENVIRONMENT: "github-hosted",
-      SDK_JAVA_VERSION: "25.0.5+9"}), /Windows on ARM64/);
+      SDK_JAVA_VERSION: "25.0.5+9", NDDEV_CI_REGISTRY_SNAPSHOT: writeSdkRegistry(root, {jdk: ["25.0.5"]})}), /Windows on ARM64/);
     return;
   }
   const measured = spawnSync("java", ["-XshowSettings:properties", "-version"], {
@@ -126,7 +132,8 @@ test("Java verification checks the installed runtime build rather than only its 
   const [reported, build] = full.split("+"), fields = reported.split(".");
   while (fields.length < 3) fields.push("0");
   const version = fields.join("."), selected = version + "+" + build;
-  const environment = {...process.env, SDK_RUNNER_ENVIRONMENT: "github-hosted", SDK_JAVA_VERSION: selected};
+  const environment = {...process.env, SDK_RUNNER_ENVIRONMENT: "github-hosted", SDK_JAVA_VERSION: selected,
+    NDDEV_CI_REGISTRY_SNAPSHOT: writeSdkRegistry(root, {jdk: [version]})};
   assert.equal(verify(environment).versions.java, selected);
   assert.equal(verify({...environment, SDK_JAVA_VERSION: version}).versions.java, version);
   assert.throws(() => verify({...environment, SDK_JAVA_VERSION: version + "+" + (Number(build) + 1)}), /selected java/);

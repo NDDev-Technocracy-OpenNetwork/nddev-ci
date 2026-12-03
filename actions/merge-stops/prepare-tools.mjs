@@ -1,10 +1,7 @@
-// Prepares merge-stop tools for actions/merge-stops without hardcoded managed versions.
-// Managed runners resolve verified binaries from NDDEV_CI_REGISTRY_SNAPSHOT and RUNNER_TOOL_CACHE.
-// Hosted runners take explicit caller tool-pins, registry snapshot digests, or isolated compatibility pins.
+// Prepare tools from the runner SDK or from verified public release assets.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
-import { hostedMergeStopPins } from "../../lib/hosted-compat-pins.mjs";
-import { loadRegistrySnapshot } from "../../lib/registry-resolve.mjs";
+import { loadRegistrySource } from "../../lib/registry-resolve.mjs";
 import { ActionError } from "../../lib/release-asset.mjs";
 import { managedRunner } from "../../lib/runner-profile.mjs";
 import {
@@ -79,8 +76,8 @@ export function prepareMergeStopTools(environment = process.env) {
   const binDir = path.join(tempRoot, "nddev-ci", "bin");
   mkdirSync(binDir, { recursive: true });
 
-  const snapshot = loadRegistrySnapshot(environment);
   const isManaged = managedRunner(environment.RUNNER_ENVIRONMENT, environment.INPUT_MANAGED);
+  const snapshot = loadRegistrySource(environment, { managed: isManaged });
   const prepared = {};
 
   if (isManaged) {
@@ -91,7 +88,6 @@ export function prepareMergeStopTools(environment = process.env) {
   }
 
   const callerPins = parseCallerPins(environment.TOOL_PINS ?? environment["INPUT_TOOL-PINS"]);
-  const loadFallbackPins = () => hostedMergeStopPins(environment);
   const stagingDir = mkdtempSync(path.join(tempRoot, "nddev-merge-tools-"));
   try {
     for (const toolName of needed) {
@@ -102,7 +98,6 @@ export function prepareMergeStopTools(environment = process.env) {
         defaultAsset: spec.asset,
         tarMember: spec.member,
         callerPins,
-        loadFallbackPins,
         snapshot,
         arch: process.arch,
         binDir,

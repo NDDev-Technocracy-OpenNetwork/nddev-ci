@@ -45,9 +45,19 @@ test("only a new finding blocks a pull request", () => {
   const complete = {read_complete: true, missing: [existing], outside_lines: [], new: [], base};
   assert.equal(reportResult(JSON.stringify(complete), 0, base, true), 0);
   const report = JSON.stringify({...complete, new: [added]});
-  assert.equal(reportResult(report, 3, base, true), 1);
+  assert.equal(reportResult(report, 3, base, true), 3);
   assert.equal(reportResult(report, 3, base, false), 0);
   assert.throws(() => reportResult(report, 0, base, true), /incomplete or inconsistent/);
   assert.throws(() => reportResult(report, 3, "b".repeat(40), true), /incomplete or inconsistent/);
   assert.throws(() => reportResult("", 1, base, false), /failed before/);
+});
+
+test("a previous line is reported without blocking a pull request", (t) => {
+  const log = t.mock.method(console, "log", () => {});
+  const base = "a".repeat(40);
+  const previous = [{name: "fixture", declared: "2.0.0"}];
+  const complete = {read_complete: true, missing: [], outside_lines: [], new: [], previous, base};
+  assert.equal(reportResult(JSON.stringify(complete), 0, base, true), 0);
+  assert.match(log.mock.calls[0].arguments[0], /^::notice::Registry choice: fixture/);
+  assert.deepEqual(JSON.parse(log.mock.calls[1].arguments[0]).previous, previous);
 });

@@ -15,11 +15,7 @@ jobs:
     uses: ./.github/workflows/recipe.yml
     with:
       hosted-runner: ${{ matrix.os }}
-      node-version: '26.13.1'
-      python-version: '3.15.2'
-      uv-version: '0.13.10'
-      bun-version: '1.4.5'
-      rust-version: '1.100.0'
+      toolchains: node,python,uv,bun,rust
       rust-components: clippy,rustfmt
       prepare: environment-probe
       recipe: script-probe
@@ -47,8 +43,8 @@ jobs:
   native:
     env:
       JAVA_VERSION: '25.0.5.1+2'
-      FLUTTER_VERSION: '3.47.9'
-      DART_VERSION: '3.13.7'
+      FLUTTER_VERSION: '3.50.1'
+      DART_VERSION: '3.14.0'
       ANDROID_SDK: 'cmdline-tools@23.0,platform-tools@37.0.3,build-tools@37.0.0,platform@37.0'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -80,7 +76,7 @@ jobs:
           go-version: '1.27.4'
           dotnet-version: '11.0.100'
           ruby-version: '4.0.10'
-          tools: cargo-nextest@0.9.152
+          tools: osv-scanner
           # Flutter and Android SDK publish Linux and Windows binaries for x64 only.
           flutter-version: ${{ (runner.os == 'macOS' || runner.arch == 'X64') && env.FLUTTER_VERSION || '' }}
           android-sdk: ${{ (runner.os == 'macOS' || runner.arch == 'X64') && env.ANDROID_SDK || '' }}
@@ -125,7 +121,7 @@ jobs:
           fs.writeFileSync(path.join(process.env.RUNNER_TEMP,'sdk-requests.json'),JSON.stringify(requests));
           fs.appendFileSync(process.env.GITHUB_OUTPUT,Object.entries(requests.sdk.environment).map(([key,value])=>key+'='+value).join('\n')+'\n')"
       - name: Require the declared tool at its version
-        run: cargo nextest --version
+        run: osv-scanner --version
       - name: Build and verify a real Android APK with the prepared SDK
         if: runner.os != 'Windows' && (runner.os == 'macOS' || runner.arch == 'X64')
         shell: bash
@@ -206,9 +202,9 @@ jobs:
           working-directory: tests/fixtures/image
       - name: Select a pinned public asset for this native runner
         run: >-
-          node --input-type=module -e "import fs from 'node:fs'; import {hostedJustPin} from './lib/hosted-compat-pins.mjs';
-          const p=hostedJustPin({RUNNER_ENVIRONMENT:'github-hosted'}),a=p.targets[process.platform+'-'+process.arch];
-          fs.writeFileSync('native-assets.json',JSON.stringify({schema_version:1,assets:[{repository:p.repository,asset:a.asset,size:a.size,sha256:a.sha256,file:a.name,members:[{path:process.platform==='win32'?'just.exe':'just',file:process.platform==='win32'?'prepared-just.exe':'prepared-just',size:a.binary_size,sha256:a.binary_sha256,executable:true}]}]}))"
+          node --input-type=module -e "import fs from 'node:fs'; import {loadRegistrySource,resolveToolDigest} from './lib/registry-resolve.mjs';
+          const a=resolveToolDigest(loadRegistrySource({RUNNER_ENVIRONMENT:'github-hosted'}),'just');
+          fs.writeFileSync('native-assets.json',JSON.stringify({schema_version:1,assets:[{repository:a.repository,asset:a.id,size:a.size,sha256:a.sha256,file:a.asset,members:[{path:process.platform==='win32'?'just.exe':'just',file:process.platform==='win32'?'prepared-just.exe':'prepared-just',size:a.binary_size,sha256:a.binary_sha256,executable:true}]}]}))"
       - name: Prepare the exact public asset bytes
         id: native-assets
         uses: $/actions/release-assets
@@ -220,8 +216,8 @@ jobs:
         env:
           NATIVE_ASSET_RECEIPT: ${{ steps.native-assets.outputs.receipt }}
         run: >-
-          node --input-type=module -e "import {execFileSync} from 'node:child_process'; import {hostedJustPin} from './lib/hosted-compat-pins.mjs';
-          const p=hostedJustPin({RUNNER_ENVIRONMENT:'github-hosted'}),r=JSON.parse(process.env.NATIVE_ASSET_RECEIPT);
+          node --input-type=module -e "import {execFileSync} from 'node:child_process'; import {loadRegistrySource,resolveToolDigest} from './lib/registry-resolve.mjs';
+          const p=resolveToolDigest(loadRegistrySource({RUNNER_ENVIRONMENT:'github-hosted'}),'just'),r=JSON.parse(process.env.NATIVE_ASSET_RECEIPT);
           if(r.assets[0].files.length!==2)throw Error('missing native receipt');
           if(execFileSync('prepared-just',['--version'],{encoding:'utf8'}).trim()!=='just '+p.version)throw Error('native tool version mismatch')"
       - name: Verify and reuse the warm public asset
@@ -240,8 +236,8 @@ jobs:
         env:
           ACTUAL_VERSION: ${{ steps.probe.outputs.just-version }}
         run: >-
-          node --input-type=module -e "import {hostedJustPin} from './lib/hosted-compat-pins.mjs';
-          if(process.env.ACTUAL_VERSION!==hostedJustPin({RUNNER_ENVIRONMENT:'github-hosted'}).version)process.exit(1)"
+          node --input-type=module -e "import {loadRegistrySource,resolveToolDigest} from './lib/registry-resolve.mjs';
+          if(process.env.ACTUAL_VERSION!==resolveToolDigest(loadRegistrySource({RUNNER_ENVIRONMENT:'github-hosted'}),'just').version)process.exit(1)"
       - name: Check argument and workspace boundaries
         env:
           GH_TOKEN: ${{ github.token }}
@@ -249,7 +245,7 @@ jobs:
       - name: Verify the prepared native frontend without downloads
         run: >-
           node --input-type=module -e "import {prepareFrontend} from './actions/recipe/run.mjs';
-          await prepareFrontend({...process.env,RUNNER_ENVIRONMENT:'self-hosted',RUNNER_TEMP:''})"
+          await prepareFrontend({...process.env,RUNNER_ENVIRONMENT:'github-hosted'})"
       - name: Verify the managed SDK path without installing tools
         env:
           SDK_RUNNER_ENVIRONMENT: self-hosted
@@ -262,9 +258,16 @@ jobs:
         run: >-
           node --input-type=module -e "import fs from 'node:fs'; import path from 'node:path';
           import {main} from './actions/hosted-sdk/run.mjs';
-          const env={...process.env,GITHUB_PATH:''};
+          import {loadRegistrySource} from './lib/registry-resolve.mjs';
+          const cache=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP,'managed-sdk-'));
+          const snapshot=path.join(cache,'snapshot.json');
+          const source=loadRegistrySource({RUNNER_ENVIRONMENT:'github-hosted'});
+          const toml=Object.entries(source.technologies).map(([name,t])=>
+            '[technologies.'+JSON.stringify(name)+']\nkind = '+JSON.stringify(t.kind)+'\nlines = ['+
+            t.lines.map(l=>'{ version = '+JSON.stringify(l.version)+', role = '+JSON.stringify(l.role)+' }').join(',')+']').join('\n');
+          fs.writeFileSync(snapshot,JSON.stringify({schema_version:1,registry_commit:'a'.repeat(40),technologies_toml:toml}));
+          const env={...process.env,GITHUB_PATH:'',NDDEV_CI_REGISTRY_SNAPSHOT:snapshot};
           main('validate',{...env,RUNNER_TOOL_CACHE:''});
-          const cache=fs.mkdtempSync(path.join(env.RUNNER_TEMP,'managed-sdk-'));
           try {
             const bin=path.join(cache,'node',process.versions.node,process.arch,'bin');
             fs.mkdirSync(bin,{recursive:true});

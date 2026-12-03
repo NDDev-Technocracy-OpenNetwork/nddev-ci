@@ -57,6 +57,14 @@ function route(file, {
   // a managed runner.
   const managedRoute = recipe ? "!" + manual + " && " + managedLane : managedLane;
   const legacyImage = recipe ? publicImage : defaultImage;
+  if (["check.yml", "recipe.yml", "merge-stops.yml"].includes(file)) {
+    return [
+      "$" + "{{ (inputs.mode == 'public-hosted' || inputs.mode == 'auto' && !" + privateRepo + ") && " + publicImage,
+      "|| " + privateRepo + " && (inputs.mode == 'auto' && (" + scoped + " && " + image(profile) +
+        " || " + manual + " && (" + image(profile) + " || " + legacyImage + "))",
+      "|| (inputs.mode == 'contour' && " + managedLane + " || inputs.mode == 'auto' && " + managedRoute + ")) || '' }}",
+    ].map((line) => "      " + line).join("\n");
+  }
   return [
     "$" + "{{ !" + privateRepo + " && " + publicImage + " || " + privateRepo + " && (" +
       scoped + " && " + image(profile) + " || " + manual + " && (" + image(profile) + " || " + legacyImage + ")",

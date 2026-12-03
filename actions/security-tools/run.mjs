@@ -1,10 +1,7 @@
-// Prepares daily security scan tools for security.yml without hardcoded managed versions.
-// Managed runners resolve verified binaries from NDDEV_CI_REGISTRY_SNAPSHOT and RUNNER_TOOL_CACHE.
-// Hosted runners take explicit caller tool-pins, registry snapshot digests, or isolated compatibility pins.
+// Prepare tools from the runner SDK or from verified public release assets.
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
-import { hostedSecurityToolPins } from "../../lib/hosted-compat-pins.mjs";
-import { loadRegistrySnapshot } from "../../lib/registry-resolve.mjs";
+import { loadRegistrySource } from "../../lib/registry-resolve.mjs";
 import { ActionError } from "../../lib/release-asset.mjs";
 import { managedRunner } from "../../lib/runner-profile.mjs";
 import {
@@ -70,8 +67,8 @@ export function prepareSecurityTools(environment = process.env) {
   const binDir = path.join(tempRoot, "security", "bin");
   mkdirSync(binDir, { recursive: true });
 
-  const snapshot = loadRegistrySnapshot(environment);
   const isManaged = managedRunner(environment.RUNNER_ENVIRONMENT, environment.INPUT_MANAGED);
+  const snapshot = loadRegistrySource(environment, { managed: isManaged });
   const envExports = [];
   const versions = {};
 
@@ -83,7 +80,6 @@ export function prepareSecurityTools(environment = process.env) {
     }
   } else {
     const callerPins = parseCallerPins(environment["INPUT_TOOL-PINS"] ?? environment.TOOL_PINS);
-    const loadFallbackPins = () => hostedSecurityToolPins(environment);
     const stagingDir = mkdtempSync(path.join(tempRoot, "nddev-security-tools-"));
     try {
       for (const spec of scannerSpecs) {
@@ -93,7 +89,6 @@ export function prepareSecurityTools(environment = process.env) {
           defaultAsset: spec.asset,
           tarMember: spec.tarMember,
           callerPins,
-          loadFallbackPins,
           snapshot,
           arch: process.arch,
           binDir,

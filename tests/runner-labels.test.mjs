@@ -61,9 +61,9 @@ function route(file, job) {
   // The emitted expressions use only these four actions primitives and boolean selection.
   const evaluate = new Function("github", "inputs", "matrix", "contains", "format", "fromJSON", "startsWith", "return (" + expression + ")");
   return (options = {}) => {
-    const { profile = "", runner = "managed-example", hosted = "", group = "", partRunners = {} } = options;
+    const { profile = "", runner = "managed-example", hosted = "", group = "", partRunners = {}, mode = "auto" } = options;
     return evaluate(githubContext(options),
-      { runner, "runner-profile": profile, "hosted-runner": hosted, "part-runners": JSON.stringify(partRunners) },
+      { runner, mode, "runner-profile": profile, "hosted-runner": hosted, "part-runners": JSON.stringify(partRunners) },
       { part: { group } },
       (values, value) => values.includes(value), (form, value) => form.replace("{0}", value), JSON.parse, startsWith);
   };
@@ -134,6 +134,16 @@ test("public and unqualified manual selection preserve their routes", () => {
     assert.equal(recipe({...args, profile:"windows-x64"}), profileHostedLabels["windows-x64"]);
     assert.equal(recipe({...args, hosted:"macos-26"}), "macos-26");
     assert.equal(recipe({...args, hosted:"managed-example"}), "");
+  }
+});
+
+test("explicit modes select the stated runner and auto honors an approved fallback", () => {
+  for (const select of [route("check.yml", "check"), route("recipe.yml", "recipe"), route("merge-stops.yml", "stops")]) {
+    assert.equal(select({mode: "public-hosted", hosted: "ubuntu-latest"}), "ubuntu-latest");
+    assert.equal(select({mode: "contour", labels: ["runner:github"]}), "managed-example");
+    assert.equal(select({mode: "auto", labels: ["runner:github"]}), "ubuntu-24.04");
+    assert.equal(select({mode: "contour", privateRepo: false}), "");
+    assert.equal(select({mode: "invalid"}), "");
   }
 });
 

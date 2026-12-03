@@ -7,7 +7,7 @@ inputs:
   toolchains:
     description: >-
       Optional comma-separated registry toolchain names (such as node,rust,python,uv,bun,go,java,dart,flutter,dotnet,ruby,android)
-      resolved from NDDEV_CI_REGISTRY_SNAPSHOT when present.
+      resolved from the protected snapshot or hosted release manifest.
     default: ''
   node-version:
     description: Exact Node version from the managed tool cache or hosted setup, or empty to leave it unchanged.
@@ -47,14 +47,12 @@ inputs:
     default: ''
   android-sdk:
     description: >-
-      Optional comma-separated Android SDK packages as name@exact-version (or bare names when
-      NDDEV_CI_REGISTRY_SNAPSHOT is set): cmdline-tools, platform-tools, build-tools, platform,
+      Optional comma-separated Android SDK packages as name@exact-version or bare registry names: cmdline-tools, platform-tools, build-tools, platform,
       ndk, cmake (each also accepted with an android- prefix).
     default: ''
   tools:
     description: >-
-      Optional comma-separated name@exact-version command-line tools (or bare registry names when
-      NDDEV_CI_REGISTRY_SNAPSHOT is set) from their official checksummed releases. A managed runner
+      Optional comma-separated name@exact-version command-line tools (or bare registry names) from their official checksummed releases. A managed runner
       takes each from its SDK and puts the declared line first on PATH.
     default: ''
   rust-targets:
@@ -201,6 +199,14 @@ runs:
         SDK_ANDROID_SDK: ${{ steps.validate.outputs.android-sdk }}
       with:
         step: android
+    - name: Prepare the verified OSV Scanner release asset
+      if: steps.validate.outputs.bootstrap == 'true' && steps.validate.outputs.osv-scanner-version != ''
+      uses: $/actions/hosted-sdk-step
+      env:
+        SDK_OSV_SCANNER_VERSION: ${{ steps.validate.outputs.osv-scanner-version }}
+        SDK_GITHUB_TOKEN: ${{ github.server_url == 'https://github.com' && github.token || '' }}
+      with:
+        step: osv-scanner
     # install-action verifies each archive against its checksum manifest; nothing is compiled
     # and no other source is tried.
     - name: Prepare the declared tools

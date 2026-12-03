@@ -3,13 +3,17 @@ name: recipe
 on:
   workflow_call:
     inputs:
+      mode:
+        description: SDK and runner mode (auto, contour, or public-hosted).
+        type: string
+        default: auto
       # jscpd:ignore-start -- shared protected registry and hosted tool override workflow_call inputs
       registry-commit:
         description: Exact commit of the protected registry input selected by the caller.
         type: string
         default: ''
       toolchains:
-        description: Optional comma-separated registry toolchain names resolved from the protected registry snapshot.
+        description: Optional comma-separated registry toolchain names resolved from the protected snapshot or hosted release manifest.
         type: string
         default: ''
       just-version:
@@ -35,8 +39,8 @@ on:
         default: ''
       hosted-runner:
         description: >-
-          The GitHub-hosted runner of a public repository: ubuntu-24.04, ubuntu-24.04-arm, ubuntu-26.04, ubuntu-26.04-arm,
-          macos-15, macos-26, windows-2025 or windows-11-arm.
+          The GitHub-hosted runner of a public repository: ubuntu-latest, ubuntu-24.04, ubuntu-24.04-arm, ubuntu-26.04, ubuntu-26.04-arm,
+          macos-15, macos-latest, macos-26, windows-2025 or windows-11-arm.
         type: string
         default: ''
       runner:
@@ -122,7 +126,7 @@ on:
         type: string
         default: ''
       android-sdk:
-        description: Optional comma-separated Android SDK packages as name@exact-version (or bare names with a registry snapshot).
+        description: Optional comma-separated Android SDK packages as name@exact-version or as bare registry names.
         type: string
         default: ''
       # jscpd:ignore-end
@@ -253,9 +257,10 @@ jobs:
     # Hosted fallback selects the declared platform while keeping the same recipe.
     # runner-profile:recipe
     runs-on: >-
-      ${{ !github.event.repository.private && (inputs.hosted-runner == '' && (fromJSON('{"linux-x64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","macos-arm64":"macos-26","windows-x64":"windows-2025"}')[inputs.runner-profile] || 'ubuntu-24.04') || contains(fromJSON('["ubuntu-24.04","ubuntu-24.04-arm","ubuntu-26.04","ubuntu-26.04-arm","macos-15","macos-26","windows-2025","windows-11-arm"]'), inputs.hosted-runner) && inputs.hosted-runner) || github.event.repository.private && ((inputs.runner-profile != '' && (contains(github.event.pull_request.labels.*.name, format('runner:github:{0}', inputs.runner-profile)) || (github.event_name == 'workflow_dispatch' && github.event.inputs.runner == 'github' && github.event.inputs['runner-profile'] == inputs.runner-profile))) && fromJSON('{"linux-x64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","macos-arm64":"macos-26","windows-x64":"windows-2025"}')[inputs.runner-profile] || (contains(github.event.pull_request.labels.*.name, 'runner:github') || (github.event_name == 'workflow_dispatch' && github.event.inputs.runner == 'github' && github.event.inputs['runner-profile'] == '')) && (fromJSON('{"linux-x64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","macos-arm64":"macos-26","windows-x64":"windows-2025"}')[inputs.runner-profile] || (inputs.hosted-runner == '' && (fromJSON('{"linux-x64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","macos-arm64":"macos-26","windows-x64":"windows-2025"}')[inputs.runner-profile] || 'ubuntu-24.04') || contains(fromJSON('["ubuntu-24.04","ubuntu-24.04-arm","ubuntu-26.04","ubuntu-26.04-arm","macos-15","macos-26","windows-2025","windows-11-arm"]'), inputs.hosted-runner) && inputs.hosted-runner))
-      || !(contains(github.event.pull_request.labels.*.name, 'runner:github') || (github.event_name == 'workflow_dispatch' && github.event.inputs.runner == 'github' && github.event.inputs['runner-profile'] == '')) && (github.event_name == 'pull_request' && github.event.sender.type == 'Bot' && github.event.pull_request.user.type == 'Bot' && github.actor == github.triggering_actor && !startsWith(github.head_ref, 'release/') && fromJSON('{"nddev-linux-bounded":"nddev-linux-bounded-maintenance","nddev-linux-light":"nddev-linux-light-maintenance","nddev-linux-small":"nddev-linux-small-maintenance","nddev-linux-standart":"nddev-linux-standart-maintenance","nddev-macos":"nddev-macos-maintenance","nddev-windows":"nddev-windows-maintenance"}')[inputs.runner] || inputs.runner)) || '' }}
-    environment: ${{ inputs.registry-commit != '' && format('registry-input-{0}', inputs.registry-commit) || '' }}
+      ${{ (inputs.mode == 'public-hosted' || inputs.mode == 'auto' && !github.event.repository.private) && (inputs.hosted-runner == '' && (fromJSON('{"linux-x64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","macos-arm64":"macos-26","windows-x64":"windows-2025"}')[inputs.runner-profile] || 'ubuntu-24.04') || contains(fromJSON('["ubuntu-24.04","ubuntu-24.04-arm","ubuntu-26.04","ubuntu-26.04-arm","ubuntu-latest","macos-latest","macos-15","macos-26","windows-2025","windows-11-arm"]'), inputs.hosted-runner) && inputs.hosted-runner)
+      || github.event.repository.private && (inputs.mode == 'auto' && ((inputs.runner-profile != '' && (contains(github.event.pull_request.labels.*.name, format('runner:github:{0}', inputs.runner-profile)) || (github.event_name == 'workflow_dispatch' && github.event.inputs.runner == 'github' && github.event.inputs['runner-profile'] == inputs.runner-profile))) && fromJSON('{"linux-x64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","macos-arm64":"macos-26","windows-x64":"windows-2025"}')[inputs.runner-profile] || (contains(github.event.pull_request.labels.*.name, 'runner:github') || (github.event_name == 'workflow_dispatch' && github.event.inputs.runner == 'github' && github.event.inputs['runner-profile'] == '')) && (fromJSON('{"linux-x64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","macos-arm64":"macos-26","windows-x64":"windows-2025"}')[inputs.runner-profile] || (inputs.hosted-runner == '' && (fromJSON('{"linux-x64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","macos-arm64":"macos-26","windows-x64":"windows-2025"}')[inputs.runner-profile] || 'ubuntu-24.04') || contains(fromJSON('["ubuntu-24.04","ubuntu-24.04-arm","ubuntu-26.04","ubuntu-26.04-arm","ubuntu-latest","macos-latest","macos-15","macos-26","windows-2025","windows-11-arm"]'), inputs.hosted-runner) && inputs.hosted-runner)))
+      || (inputs.mode == 'contour' && (github.event_name == 'pull_request' && github.event.sender.type == 'Bot' && github.event.pull_request.user.type == 'Bot' && github.actor == github.triggering_actor && !startsWith(github.head_ref, 'release/') && fromJSON('{"nddev-linux-bounded":"nddev-linux-bounded-maintenance","nddev-linux-light":"nddev-linux-light-maintenance","nddev-linux-small":"nddev-linux-small-maintenance","nddev-linux-standart":"nddev-linux-standart-maintenance","nddev-macos":"nddev-macos-maintenance","nddev-windows":"nddev-windows-maintenance"}')[inputs.runner] || inputs.runner) || inputs.mode == 'auto' && !(contains(github.event.pull_request.labels.*.name, 'runner:github') || (github.event_name == 'workflow_dispatch' && github.event.inputs.runner == 'github' && github.event.inputs['runner-profile'] == '')) && (github.event_name == 'pull_request' && github.event.sender.type == 'Bot' && github.event.pull_request.user.type == 'Bot' && github.actor == github.triggering_actor && !startsWith(github.head_ref, 'release/') && fromJSON('{"nddev-linux-bounded":"nddev-linux-bounded-maintenance","nddev-linux-light":"nddev-linux-light-maintenance","nddev-linux-small":"nddev-linux-small-maintenance","nddev-linux-standart":"nddev-linux-standart-maintenance","nddev-macos":"nddev-macos-maintenance","nddev-windows":"nddev-windows-maintenance"}')[inputs.runner] || inputs.runner))) || '' }}
+    environment: ${{ inputs.mode != 'public-hosted' && github.event.repository.private && inputs.registry-commit != '' && format('registry-input-{0}', inputs.registry-commit) || '' }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     steps:
       - name: Prepare the job
@@ -264,8 +269,8 @@ jobs:
         with:
           # jscpd:ignore-start -- shared actions/prepare contract
           managed: ${{ runner.environment == 'self-hosted' }}
-          artifact-registry: ${{ inputs.artifact-registry }}
-          registry-commit: ${{ inputs.registry-commit }}
+          artifact-registry: ${{ runner.environment == 'self-hosted' && inputs.artifact-registry || '' }}
+          registry-commit: ${{ runner.environment == 'self-hosted' && inputs.registry-commit || '' }}
           registry-snapshot-sha256: ${{ vars.REGISTRY_SNAPSHOT_SHA256 }}
           registry-snapshot-first: ${{ secrets.REGISTRY_SNAPSHOT_FIRST }}
           registry-snapshot-second: ${{ secrets.REGISTRY_SNAPSHOT_SECOND }}
