@@ -36,7 +36,7 @@ version inputs are still available for projects that need to select a particular
 | [image.yml](.github/workflows/image.yml) | Build a native container image and push it by source commit |
 | [source-version.yml](.github/workflows/source-version.yml) | Require a trusted readiness status before full-build fan-out |
 | [promote.yml](.github/workflows/promote.yml) | Move `main` forward to the newest `dev` commit whose full check passed, then start the release |
-| [merge-on-green.yml](.github/workflows/merge-on-green.yml) | Merge a labelled pull request once every check of its head passed, where branch rules are unavailable |
+| [merge-on-green.yml](.github/workflows/merge-on-green.yml) | Merge a labelled pull request once every check of its head passed |
 | [release.yml](.github/workflows/release.yml) | Publish the exact verified commit and its files as an immutable GitHub Release |
 | [image-tag.yml](.github/workflows/image-tag.yml) | Give the checked image digest its release tag without rebuilding |
 | [registry.yml](.github/workflows/registry.yml) | Publish released files to crates.io or PyPI through trusted publishing |
@@ -436,6 +436,8 @@ digest, `package.xml` and license preparation in the same `ANDROID_HOME` layout 
 runners). Preparation uses the embedded action runtime, so it requires no preinstalled Node SDK.
 
 Linux and Windows ARM64 reject Flutter and Android SDK; Windows ARM64 rejects Temurin Java.
+For `cargo-deny`, select a Linux, Windows or Apple Silicon macOS hosted runner. Upstream
+publishes no Intel macOS binary.
 For standalone Dart, use `dart-version`. On hosted runners the stable archive is verified against
 its official SHA-256 before use. Managed runners verify their installed Dart executable.
 Native tools such as FFmpeg require a separately qualified provider and the project's
@@ -751,7 +753,7 @@ GitHub's job token cannot move a branch onto commits that change workflow files,
 pushes with a deploy key that has write access. The caller keeps it as `PROMOTION_KEY` in an
 environment, `promotion` by default, that only its `dev` branch may use, and calls the workflow
 with `secrets: inherit`. The library promotes itself this way as the checks of a `dev` push pass.
-For a private repository on GitHub Free, use the outside writer or the manual step below.
+The external writer and manual promotion below also work with GitHub Free private repositories.
 
 Promotion and publication accept optional `required-workflows`, one workflow file name per line.
 Every additional workflow must qualify the same exact source/branch/event with its latest attempt,
@@ -761,14 +763,12 @@ After a partial rerun, a checked OCI artifact can come from an earlier attempt o
 The transfer checks the completed attempts in GitHub Actions and uses the newest matching OCI
 manifest. Each manifest must belong to the exact run and attempt and be as recent as that attempt.
 
-## Merge on green without branch rules
+## Merge on green
 
-A private repository on GitHub's free plan has no branch rules, so GitHub's auto-merge cannot
-wait for its checks. [merge-on-green.yml](.github/workflows/merge-on-green.yml) gives it the same
-result: when the caller's check finishes, it takes the open pull request of this repository whose
-head is that commit and which carries the label `merge-on-green`, and merges it into its base once
-every check of that exact commit passed. It pushes the merge commit with the same `PROMOTION_KEY`
-as promotion when the environment can supply it. The write credential must support changes to
+[merge-on-green.yml](.github/workflows/merge-on-green.yml) runs when the caller's check finishes.
+It finds the repository's open pull request with the exact checked head and the `merge-on-green`
+label, then merges it into its base once every check of that commit passes. It pushes the merge
+commit with the same `PROMOTION_KEY` as promotion. The write credential must support changes to
 workflow files and start the base branch's check. Label the pull request when it is opened.
 Update bots can add the label themselves.
 
@@ -803,13 +803,21 @@ jobs:
 
 ### Private repositories on GitHub Free
 
-GitHub Free private repositories lack environment secrets, organization Actions secrets,
-native auto-merge and branch rules. They still run checks and publish the checked release
-after the target moves. Use a trusted service outside the repository's workflows to merge
-labelled pull requests and move qualified releases. Keep its write credential on the service.
-Use the repository's integration branch as the merge base, including `main` when it is the
-default. The write must start the subsequent push workflows. Pushes made with the standard
-`GITHUB_TOKEN` do not start them.
+Register a self-hosted runner with the repository or grant it access to an organization runner,
+then use the runner's labels. Without a protected registry environment, leave `registry-commit`
+empty and select exact SDK versions and preinstalled tools. Bare managed selections still
+require a verified snapshot.
+
+Use a trusted service outside the repository's workflows to merge labelled pull requests and
+promote qualified commits. Keep its write credential on the service. Use the repository's
+integration branch as the merge base, including `main` when it is the default. The write must
+start the subsequent push workflows. For example, a deploy key can start them after a push.
+
+`release.yml` publishes the checked release after the target moves. It uses repository-scoped
+permissions and accepts repository secrets for its optional credentials. For a blue-green
+deployment, the caller can use that release or the checked image digest on its project server.
+Keep deployment credentials on the trusted service or use repository secrets in the deployment
+workflow.
 
 A service can call the same pull request qualifier from a trusted checkout of the pinned
 library release or the release's `qualify-merge.zip`. The archive contains the command
@@ -826,24 +834,24 @@ The tool makes read-only API calls and prints one JSON receipt. A `ready` receip
 the repository, SHA, pull request number and base. The service must match that identity,
 re-read the pull request before writing, guard against a changed head and verify the result.
 
-If the trusted service is unavailable, the job summary for a qualified candidate names
-the manual step:
+To run either writer workflow without a GitHub environment, set `environment: ''`. A trusted
+caller can pass a repository-level `PROMOTION_KEY` with `secrets: inherit`. If the key is absent,
+the job summary gives the manual step for a qualified candidate.
 
-| Step | What to do on GitHub Free | Where GitHub's controls are configured when available |
-| --- | --- | --- |
-| Merge on green | On the pull request page, verify the current head against the checked SHA and choose **Create a merge commit**. | **Settings → General → Pull Requests → Allow auto-merge** and required checks under **Settings → Rules → Rulesets** or **Settings → Branches**. Private organization repositories need Team or Enterprise. |
-| Promote a release | From a clone with write access, fetch and push the checked SHA to the target branch without forcing. Use the exact command in the run summary. The push starts the release. | Keep the write key under **Settings → Environments → promotion → Environment secrets → PROMOTION_KEY** and its public key under **Settings → Deploy keys**. Private environment secrets and branch filters need Team or Enterprise. Private environment required reviewers and wait timers need Enterprise. |
+| Step | Manual action |
+| --- | --- |
+| Merge on green | On the pull request page, verify the current head against the checked SHA and choose **Create a merge commit**. |
+| Promote a release | From a clone with write access, fetch and push the checked SHA to the target branch without forcing. Use the exact command in the run summary. The push starts the release. |
 
 Private repositories can use standard hosted Actions runners within the organization's
 included compute. Self-hosted Actions usage is outside that compute allowance.
 See GitHub's documentation for [environment availability][github-environments],
-[secret scopes][github-secrets], [auto-merge][github-auto-merge], [rulesets][github-rulesets],
+[secret scopes][github-secrets], [runner labels][github-runner-labels],
 [push events][github-token-events] and [Actions billing][github-actions-billing].
 
 [github-environments]: https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments
 [github-secrets]: https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets
-[github-auto-merge]: https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/automatically-merging-a-pull-request
-[github-rulesets]: https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository
+[github-runner-labels]: https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/apply-labels
 [github-token-events]: https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs
 [github-actions-billing]: https://docs.github.com/en/billing/concepts/product-billing/github-actions
 
@@ -901,17 +909,7 @@ commit there and keeps actionlint's check of their inputs.
 Apache-2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE). Please credit NDDev and link
 [this repository](https://github.com/NDDev-Technocracy-OpenNetwork/nddev-ci).
 
-## Repository administration
-
-`.github/rulesets/dev.json` owns this library's complete native, reusable, image and real
-source-status merge checks. Its repository-scoped rule has no bypass actors and leaves other
-repository/organization rules intact. With an existing administrator identity, run
-`just repository-rules owner/repository` to plan, then the same command with `apply`.
-The command uses the current `GH_TOKEN` or authenticated `gh` identity outside ordinary CI;
-it verifies the complete observed rule after a write or lost reply and is safe to repeat.
-A missing, duplicate, foreign or truncated inventory fails. Ordinary jobs receive no new grant.
-
-### Secret policy for changes
+## Secret policy for changes
 
 The merge stop reads `.betterleaks.toml` or `.gitleaks.toml` from the exact base commit,
 with Betterleaks taking precedence. It also reads only that base's ignore files. The change

@@ -73,6 +73,33 @@ test("the promotion writer fetches and pushes the exact checked ref without forc
   assert.doesNotMatch(result.commands, /--stdin/);
 });
 
+test("missing writer key guidance follows the selected environment", linuxWriter, (t) => {
+  const directory = mkdtempSync(path.join(tmpdir(), "promotion-no-key-"));
+  t.after(() => rmSync(directory, {recursive: true, force: true}));
+  const summary = path.join(directory, "summary");
+  const output = path.join(directory, "output");
+  for (const [environment, location] of [
+    ["", "as a repository secret"],
+    ["promotion", "in the **promotion** environment"],
+  ]) {
+    writeFileSync(summary, "");
+    writeFileSync(output, "");
+    const result = spawnSync("bash", [writer], {
+      cwd: directory,
+      encoding: "utf8",
+      timeout: 6000,
+      env: {...process.env, OPERATION: "promote", KEY: "", KEY_ENVIRONMENT: environment,
+        SHA: sha(1), TARGET: "main", REPOSITORY: repository,
+        GITHUB_STEP_SUMMARY: summary, GITHUB_OUTPUT: output},
+    });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.equal(readFileSync(output, "utf8"), "failure-reason=missing-promotion-key\n");
+    assert.ok(readFileSync(summary, "utf8").endsWith(
+      `Configure **PROMOTION_KEY** ${location}, or enroll an external trusted writer.\n`,
+    ));
+  }
+});
+
 const fallbackLog = /^Protected Git fetch fallback after the missing blob fetch failed\.$/gm;
 
 test("a successful blob fetch keeps the protected writer on the fast path", linuxWriter, (t) => {

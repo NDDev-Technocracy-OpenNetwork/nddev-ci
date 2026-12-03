@@ -44,7 +44,9 @@ on:
         type: string
         default: ci.yml
       environment:
-        description: The caller's environment holding PROMOTION_KEY, limited to its dev branch.
+        description: >-
+          The caller's environment holding PROMOTION_KEY, limited to its dev branch.
+          Set to an empty string to read PROMOTION_KEY from repository secrets without a GitHub environment.
         type: string
         default: promotion
       runner:

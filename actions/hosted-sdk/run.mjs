@@ -5,6 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { githubReleaseAsset, loadRegistrySource, resolveTool, resolveToolchain, resolveToolDigest, measureToolVersion } from "../../lib/registry-resolve.mjs";
 import { ActionError, downloadAsset } from "../../lib/release-asset.mjs";
+import { extract } from "../../lib/native-member.mjs";
 import { managedRunner } from "../../lib/runner-profile.mjs";
 import {
   androidCachePaths,
@@ -145,13 +146,15 @@ export const toolCacheNames = Object.freeze({node: "node", python: "Python", uv:
 
 // Flutter and Android SDK publish Linux and Windows host binaries for x64 only, and macOS for x64 and ARM64.
 // Temurin publishes no JDK for Windows on ARM64.
-export function supported(selected, platform = process.platform, arch = process.arch, androidEntries = []) {
+export function supported(selected, platform = process.platform, arch = process.arch, androidEntries = [], hostedTools = "") {
   if (selected.flutter && platform !== "darwin" && arch !== "x64")
     throw new ActionError("Flutter publishes no SDK for this system and architecture; select an x64 runner.");
   if (androidEntries.length > 0 && platform !== "darwin" && arch !== "x64")
     throw new ActionError("Android SDK publishes no host binaries for this system and architecture; select an x64 or macOS runner.");
   if (selected.java && platform === "win32" && arch === "arm64")
     throw new ActionError("Temurin publishes no JDK for Windows on ARM64; select another runner.");
+  if (platform === "darwin" && arch === "x64" && hostedTools.split(",").some((tool) => tool.startsWith("cargo-deny@")))
+    throw new ActionError("cargo-deny publishes no Intel macOS binary; select Linux, Windows or Apple Silicon macOS.");
 }
 
 // The runner image's operating system release, which decides the native SDK builds: ImageOS where
@@ -519,21 +522,48 @@ export async function installOsvScanner(environment = process.env) {
   }
 }
 
-export function main(mode, environment = process.env) {
+export async function installLychee(environment = process.env) {
+  const source = loadRegistrySource(environment);
+  const snapshot = source && { ...source, notice: false };
+  const pin = resolveToolDigest(snapshot, "lychee", { version: environment.SDK_LYCHEE_VERSION });
+  if (!environment.RUNNER_TEMP || !path.isAbsolute(environment.RUNNER_TEMP) || !environment.GITHUB_PATH)
+    throw new ActionError("Preparing Lychee requires RUNNER_TEMP and GITHUB_PATH.");
+  const directory = mkdtempSync(path.join(environment.RUNNER_TEMP, "nddev-lychee-"));
+  const archive = path.join(directory, pin.asset);
+  const executable = process.platform === "win32" ? "lychee.exe" : "lychee";
+  const binary = path.join(directory, executable);
+  const member = `${pin.asset.replace(/\.(?:tar\.gz|zip)$/, "")}/${executable}`;
+  try {
+    await downloadAsset(githubReleaseAsset(pin, `lychee-v${pin.version}`), archive);
+    await extract(archive, { path: member, maxBytes: 64 * 1024 * 1024 }, binary, environment);
+    chmodSync(binary, 0o755);
+    rmSync(archive);
+    if (measureToolVersion(binary, "lychee", environment) !== pin.version)
+      throw new ActionError("The downloaded Lychee reports a different version.");
+    appendFileSync(environment.GITHUB_PATH, directory + "\n");
+  } catch (error) {
+    rmSync(directory, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export function main(mode, environment = process.env, {platform = process.platform, arch = process.arch} = {}) {
   if (mode === "validate") {
     const { selected, resolvedEnv, tools, android } = resolveSelectionEnvironment(environment);
-    supported(selected, process.platform, process.arch, android.entries);
-    const plan = cachePlan(resolvedEnv);
+    const managed = managedRunner(environment.SDK_RUNNER_ENVIRONMENT, environment.SDK_MANAGED);
+    supported(selected, platform, arch, android.entries, managed ? "" : tools);
+    const plan = cachePlan(resolvedEnv, platform);
     const selection = JSON.stringify(selectionPayload(resolvedEnv));
     const versionOutputs = names
       .map((name) => `${name}-version=${selected[name] ?? ""}`)
       .join("\n");
     const toolSelections = tools.split(",").filter(Boolean);
     const osvScanner = toolSelections.find((entry) => entry.startsWith("osv-scanner@"));
-    const installerTools = toolSelections.filter((entry) => entry !== osvScanner).join(",");
+    const lychee = toolSelections.find((entry) => entry.startsWith("lychee@"));
+    const installerTools = toolSelections.filter((entry) => entry !== osvScanner && entry !== lychee).join(",");
     if (environment.GITHUB_OUTPUT)
       appendFileSync(environment.GITHUB_OUTPUT,
-        `bootstrap=${!managedRunner(environment.SDK_RUNNER_ENVIRONMENT, environment.SDK_MANAGED)}\ncache-key=${plan.key}\nselection=${selection}\n${versionOutputs}\nandroid-sdk=${android.normalized}\ntools=${installerTools}\nosv-scanner-version=${osvScanner?.split("@")[1] ?? ""}\ncache-paths<<NDDEV_SDK_PATHS\n${plan.paths.join("\n")}\nNDDEV_SDK_PATHS\n`);
+        `bootstrap=${!managed}\ncache-key=${plan.key}\nselection=${selection}\n${versionOutputs}\nandroid-sdk=${android.normalized}\ntools=${installerTools}\nosv-scanner-version=${osvScanner?.split("@")[1] ?? ""}\nlychee-version=${lychee?.split("@")[1] ?? ""}\ncache-paths<<NDDEV_SDK_PATHS\n${plan.paths.join("\n")}\nNDDEV_SDK_PATHS\n`);
     return;
   }
   if (mode !== "verify") throw new ActionError("Unknown hosted SDK command.");

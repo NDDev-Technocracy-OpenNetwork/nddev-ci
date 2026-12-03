@@ -2,7 +2,7 @@ name: Hosted SDK helper step
 description: Run one local Node helper for hosted or managed SDK preparation without third-party script wrappers.
 inputs:
   step:
-    description: Helper command to execute (validate, verify, bun, flutter, dart, android or osv-scanner).
+    description: Helper command to execute (validate, verify, bun, flutter, dart, android, osv-scanner or lychee).
     required: true
 outputs:
   bootstrap:
@@ -15,6 +15,8 @@ outputs:
     description: Tool selections for the checksummed installer.
   osv-scanner-version:
     description: OSV Scanner selection for direct verified asset installation.
+  lychee-version:
+    description: Lychee selection for direct verified archive installation.
   selection:
     description: Validated SDK selections passed from validate to verify.
   url:

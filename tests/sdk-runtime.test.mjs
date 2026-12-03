@@ -12,7 +12,7 @@ test("the actual SDK phase scripts work without a Node SDK on PATH", () => {
   const action = readFileSync(new URL("../actions/hosted-sdk/action.yml", import.meta.url), "utf8");
   const steps = [...action.matchAll(/uses: \$\/actions\/hosted-sdk-step[\s\S]*?\n        step: ([\w-]+)/g)]
     .map((match) => match[1]);
-  assert.deepEqual(steps, ["validate", "bun", "flutter", "dart", "android", "osv-scanner", "verify"]);
+  assert.deepEqual(steps, ["validate", "bun", "flutter", "dart", "android", "osv-scanner", "lychee", "verify"]);
   assert.doesNotMatch(action, /actions\/github-script/);
   const helperAction = readFileSync(new URL("../actions/hosted-sdk-step/action.yml", import.meta.url), "utf8");
   assert.match(helperAction, /using: node24/);

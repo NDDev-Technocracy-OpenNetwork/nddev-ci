@@ -64,6 +64,29 @@ test("public toolchain names and OSV resolve from the release without protected 
   }
 });
 
+test("bare tools resolve from the hosted manifest and need a snapshot on managed runners", (t) => {
+  const names = ["zizmor", "cargo-deny", "cargo-audit", "cargo-nextest", "cargo-shear", "biome", "lychee"];
+  const input = { SDK_TOOLS: names.join(",") };
+  const { technologies } = JSON.parse(readFileSync(new URL("../hosted-manifest.json", import.meta.url), "utf8"));
+  const expected = names.map((name) => {
+    const latest = technologies[name].lines.find(({ role }) => role === "latest");
+    return `${name}@${latest.version}`;
+  });
+  const folder = mkdtempSync(path.join(tmpdir(), "hosted-tools-sdk-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const output = path.join(folder, "output");
+  run("validate", { ...hosted, ...input, GITHUB_OUTPUT: output });
+  const outputs = readFileSync(output, "utf8").split("\n");
+  assert.ok(outputs.includes(`tools=${expected.slice(0, -1).join(",")}`));
+  assert.ok(outputs.includes(`lychee-version=${expected.at(-1).split("@")[1]}`));
+  const selection = JSON.parse(outputs.find((line) => line.startsWith("selection=")).slice("selection=".length));
+  assert.equal(selection.SDK_TOOLS, expected.join(","));
+  assert.throws(
+    () => run("validate", { ...input, SDK_RUNNER_ENVIRONMENT: "self-hosted" }),
+    /Resolving tool zizmor requires NDDEV_CI_REGISTRY_SNAPSHOT/,
+  );
+});
+
 test("managed SDK validation without a snapshot accepts exact versions and rejects registry names", (t) => {
   const folder = mkdtempSync(path.join(tmpdir(), "managed-sdk-validation-"));
   t.after(() => rmSync(folder, {recursive: true, force: true}));
@@ -364,6 +387,22 @@ test("Flutter is selected only where it publishes an SDK", () => {
   supported({java: "25.0.5"}, "linux", "arm64");
   supported({java: "25.0.5"}, "win32", "x64");
   assert.throws(() => supported({java: "25.0.5"}, "win32", "arm64"), /Windows on ARM64/);
+});
+
+test("hosted cargo-deny validation rejects Intel macOS and accepts supported targets", () => {
+  const environment = {...hosted, SDK_TOOLS: "zizmor,cargo-deny"};
+  const intelMac = {platform: "darwin", arch: "x64"};
+  assert.throws(() => run("validate", environment, intelMac), /cargo-deny publishes no Intel macOS binary/);
+
+  for (const [platform, arch] of [["linux", "x64"], ["linux", "arm64"], ["darwin", "arm64"], ["win32", "x64"]]) {
+    run("validate", environment, {platform, arch});
+  }
+  run("validate", {...hosted, SDK_TOOLS: "zizmor"}, intelMac);
+  run("validate", {
+    SDK_RUNNER_ENVIRONMENT: "self-hosted",
+    SDK_TOOLS: "cargo-deny",
+    NDDEV_CI_REGISTRY_SNAPSHOT: fixtureRegistry,
+  }, intelMac);
 });
 
 test("Flutter comes from one stable entry of the official manifest with its digest", () => {

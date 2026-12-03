@@ -17,8 +17,9 @@ inputs:
     description: The target branch.
     required: true
   environment:
-    description: The environment holding the writer key.
-    required: true
+    description: The environment holding the writer key, or empty for a repository secret.
+    required: false
+    default: ''
   merge-number:
     description: The checked pull request number for a merge.
     default: ''

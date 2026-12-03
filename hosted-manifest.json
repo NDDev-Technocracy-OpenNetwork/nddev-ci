@@ -277,6 +277,16 @@
         }
       }
     },
+    "biome": {
+      "kind": "tool",
+      "source": "https://registry.npmjs.org/@biomejs/biome",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "2.6.9"
+        }
+      ]
+    },
     "buildkit": {
       "kind": "toolchain",
       "source": "https://github.com/moby/buildkit/releases",
@@ -382,6 +392,46 @@
           }
         }
       }
+    },
+    "cargo-audit": {
+      "kind": "toolchain",
+      "source": "https://crates.io/crates/cargo-audit",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "0.23.0"
+        }
+      ]
+    },
+    "cargo-deny": {
+      "kind": "toolchain",
+      "source": "https://crates.io/crates/cargo-deny",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "0.22.1"
+        }
+      ]
+    },
+    "cargo-nextest": {
+      "kind": "toolchain",
+      "source": "https://crates.io/crates/cargo-nextest",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "0.9.152"
+        }
+      ]
+    },
+    "cargo-shear": {
+      "kind": "toolchain",
+      "source": "https://crates.io/crates/cargo-shear",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "1.14.1"
+        }
+      ]
     },
     "committed": {
       "kind": "tool",
@@ -776,6 +826,45 @@
           "linux-x64": {
             "asset": "kingfisher-linux-x64.tgz",
             "sha256": "825a5e89cdf6c0d52e85bf029061f76ad6ba7cc6e55406c6eb9f68572ee6b774"
+          }
+        }
+      }
+    },
+    "lychee": {
+      "kind": "tool",
+      "source": "https://github.com/lycheeverse/lychee/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "0.24.2"
+        }
+      ],
+      "digests": {
+        "0.24.2": {
+          "darwin-arm64": {
+            "asset": "lychee-aarch64-apple-darwin.tar.gz",
+            "sha256": "c9d3740ea2d891854d37116c9fba840f37b6e7c89d330e7db84ac333631c4977",
+            "size": 6992530
+          },
+          "darwin-x64": {
+            "asset": "lychee-x86_64-apple-darwin.tar.gz",
+            "sha256": "887503a9cff667d322b8d0892b40bf49976eb9507af8483220a3706cdad55978",
+            "size": 7338545
+          },
+          "linux-arm64": {
+            "asset": "lychee-aarch64-unknown-linux-musl.tar.gz",
+            "sha256": "5d0b0e3aeab240f41920c633a6eaf97599be6eedda034b36e858ede7dba5e535",
+            "size": 6962068
+          },
+          "linux-x64": {
+            "asset": "lychee-x86_64-unknown-linux-musl.tar.gz",
+            "sha256": "73657a111819a30c47c08352896796f23d64e4eb2b3ed39b6d32149241566fc5",
+            "size": 7705781
+          },
+          "win32-x64": {
+            "asset": "lychee-x86_64-pc-windows-msvc.zip",
+            "sha256": "32975d1493ee1a975d6bb41e4fb56fe419cb442ded628bb772ba2e614acfacad",
+            "size": 6868524
           }
         }
       }
