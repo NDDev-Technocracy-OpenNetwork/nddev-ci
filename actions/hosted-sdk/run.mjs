@@ -5,6 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { githubReleaseAsset, loadRegistrySource, resolveTool, resolveToolchain, resolveToolDigest, measureToolVersion } from "../../lib/registry-resolve.mjs";
 import { ActionError, downloadAsset } from "../../lib/release-asset.mjs";
+import { extract } from "../../lib/native-member.mjs";
 import { managedRunner } from "../../lib/runner-profile.mjs";
 import {
   androidCachePaths,
@@ -519,6 +520,30 @@ export async function installOsvScanner(environment = process.env) {
   }
 }
 
+export async function installLychee(environment = process.env) {
+  const snapshot = loadRegistrySource(environment);
+  const pin = resolveToolDigest(snapshot, "lychee", { version: environment.SDK_LYCHEE_VERSION });
+  if (!environment.RUNNER_TEMP || !path.isAbsolute(environment.RUNNER_TEMP) || !environment.GITHUB_PATH)
+    throw new ActionError("Preparing Lychee requires RUNNER_TEMP and GITHUB_PATH.");
+  const directory = mkdtempSync(path.join(environment.RUNNER_TEMP, "nddev-lychee-"));
+  const archive = path.join(directory, pin.asset);
+  const executable = process.platform === "win32" ? "lychee.exe" : "lychee";
+  const binary = path.join(directory, executable);
+  const member = `${pin.asset.replace(/\.(?:tar\.gz|zip)$/, "")}/${executable}`;
+  try {
+    await downloadAsset(githubReleaseAsset(pin, `lychee-v${pin.version}`), archive);
+    await extract(archive, { path: member, maxBytes: 64 * 1024 * 1024 }, binary, environment);
+    chmodSync(binary, 0o755);
+    rmSync(archive);
+    if (measureToolVersion(binary, "lychee", environment) !== pin.version)
+      throw new ActionError("The downloaded Lychee reports a different version.");
+    appendFileSync(environment.GITHUB_PATH, directory + "\n");
+  } catch (error) {
+    rmSync(directory, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 export function main(mode, environment = process.env) {
   if (mode === "validate") {
     const { selected, resolvedEnv, tools, android } = resolveSelectionEnvironment(environment);
@@ -530,10 +555,11 @@ export function main(mode, environment = process.env) {
       .join("\n");
     const toolSelections = tools.split(",").filter(Boolean);
     const osvScanner = toolSelections.find((entry) => entry.startsWith("osv-scanner@"));
-    const installerTools = toolSelections.filter((entry) => entry !== osvScanner).join(",");
+    const lychee = toolSelections.find((entry) => entry.startsWith("lychee@"));
+    const installerTools = toolSelections.filter((entry) => entry !== osvScanner && entry !== lychee).join(",");
     if (environment.GITHUB_OUTPUT)
       appendFileSync(environment.GITHUB_OUTPUT,
-        `bootstrap=${!managedRunner(environment.SDK_RUNNER_ENVIRONMENT, environment.SDK_MANAGED)}\ncache-key=${plan.key}\nselection=${selection}\n${versionOutputs}\nandroid-sdk=${android.normalized}\ntools=${installerTools}\nosv-scanner-version=${osvScanner?.split("@")[1] ?? ""}\ncache-paths<<NDDEV_SDK_PATHS\n${plan.paths.join("\n")}\nNDDEV_SDK_PATHS\n`);
+        `bootstrap=${!managedRunner(environment.SDK_RUNNER_ENVIRONMENT, environment.SDK_MANAGED)}\ncache-key=${plan.key}\nselection=${selection}\n${versionOutputs}\nandroid-sdk=${android.normalized}\ntools=${installerTools}\nosv-scanner-version=${osvScanner?.split("@")[1] ?? ""}\nlychee-version=${lychee?.split("@")[1] ?? ""}\ncache-paths<<NDDEV_SDK_PATHS\n${plan.paths.join("\n")}\nNDDEV_SDK_PATHS\n`);
     return;
   }
   if (mode !== "verify") throw new ActionError("Unknown hosted SDK command.");

@@ -207,6 +207,13 @@ runs:
         SDK_GITHUB_TOKEN: ${{ github.server_url == 'https://github.com' && github.token || '' }}
       with:
         step: osv-scanner
+    - name: Prepare the verified Lychee release asset
+      if: steps.validate.outputs.bootstrap == 'true' && steps.validate.outputs.lychee-version != ''
+      uses: $/actions/hosted-sdk-step
+      env:
+        SDK_LYCHEE_VERSION: ${{ steps.validate.outputs.lychee-version }}
+      with:
+        step: lychee
     # install-action verifies each archive against its checksum manifest; nothing is compiled
     # and no other source is tried.
     - name: Prepare the declared tools

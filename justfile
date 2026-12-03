@@ -142,9 +142,7 @@ check: (_tools "check") scan-source-secrets
     node --check tests/action-contract.test.mjs
     node --check actions/job-record/run.mjs
     node --check tests/job-record.test.mjs
-    node --check tools/repository-rules.mjs
     node --check tools/qualify-merge.mjs
-    node --check tests/repository-rules.test.mjs
     node --check tools/ci-times.mjs
     node --check lib/security-schedule.mjs
     node --check tools/security-schedule.mjs
@@ -350,10 +348,6 @@ _tools mode:
         if [[ "${previous##*/}" =~ ^(actionlint|zizmor|shellcheck|betterleaks)-[a-f0-9]{64}$ ]]; then rm -rf -- "$previous"; fi
       done
     fi
-
-# Reconciles this library's declared required checks through the current administrator identity.
-repository-rules repository mode="plan":
-    node tools/repository-rules.mjs {{ quote(repository) }} {{ quote(mode) }}
 
 # How long a repository's checks make an agent wait, from its newest completed runs.
 times repository *options:

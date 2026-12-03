@@ -11,6 +11,10 @@ export async function runStep(step, environment = process.env) {
     const { installOsvScanner } = await import("../hosted-sdk/run.mjs");
     return installOsvScanner(environment);
   }
+  if (step === "lychee") {
+    const { installLychee } = await import("../hosted-sdk/run.mjs");
+    return installLychee(environment);
+  }
   if (step === "bun") {
     const { main } = await import("../hosted-sdk/bun.mjs");
     return await main(environment);
