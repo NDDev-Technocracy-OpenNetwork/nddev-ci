@@ -142,8 +142,8 @@ export async function main(env = process.env, { uploadBackoffMs } = {}) {
     refuse("wait-minutes must be a whole number from 0 to 120.");
   if (ref !== "refs/heads/main")
     refuse("A release publishes only commits of main.");
-  const github = client(input("github-token") || refuse("A token is required."), input("api-url") || environment("GITHUB_API_URL"),
-    {retryReads: true});
+  const api = input("api-url") || environment("GITHUB_API_URL");
+  const github = client(input("github-token") || refuse("A token is required."), api, {retryReads: true});
 
   const fallbackActorId = env.NDDEV_BRANCH_FALLBACK_ACTOR_ID;
   // 1. The newest full check of this exact commit on the integration branch.
@@ -193,6 +193,11 @@ export async function main(env = process.env, { uploadBackoffMs } = {}) {
     prereleaseFile: input("prerelease-file"),
   });
   await recheckAll();
+  const settingsToken = input("immutable-settings-token");
+  const settingsClient = settingsToken ? client(settingsToken, api, {retryReads: true}) : github;
+  const settings = await settingsClient.json("GET", `/repos/${repository}/immutable-releases`, {optional: true});
+  if (settings?.enabled !== true)
+    refuse("Enable immutable releases in the repository settings before publishing.");
   const tag = `v${version}`;
 
   // 4. The tag never moves: it is created at this commit or must already point here.
@@ -250,10 +255,15 @@ export async function main(env = process.env, { uploadBackoffMs } = {}) {
     });
   }
   await recheckAll();
-  if (release.draft)
-    release = await github.json("PATCH", `/repos/${repository}/releases/${release.id}`, {
+  if (release.draft) {
+    const route = `/repos/${repository}/releases/${release.id}`;
+    await github.json("PATCH", route, {
       body: { draft: false, prerelease, make_latest: prerelease ? "false" : "true" },
     });
+    release = await github.json("GET", route);
+  }
+  if (release?.draft !== false || release.immutable !== true)
+    refuse(`Published release ${tag} is not immutable.`);
   if (Boolean(release.prerelease) !== prerelease)
     refuse(`Published release ${tag} disagrees on prerelease status.`);
 

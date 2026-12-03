@@ -30,6 +30,9 @@ inputs:
   github-token:
     description: A token with contents write and actions read.
     default: ${{ github.token }}
+  immutable-settings-token:
+    description: A token with repository Administration read for the settings check. Empty uses github-token.
+    default: ''
   api-url:
     description: Optional explicit metadata API source; empty uses github.api_url.
     default: ''

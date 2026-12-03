@@ -54,6 +54,9 @@ on:
       artifact-token:
         description: Optional separate credential for the declared artifact transport.
         required: false
+      immutable-settings-token:
+        description: Repository-scoped credential with Administration read for the immutable release settings check.
+        required: false
     outputs:
       state:
         description: published.
@@ -113,6 +116,7 @@ jobs:
           api-url: ${{ inputs.api-url }}
           artifact-api-url: ${{ inputs.artifact-api-url }}
           artifact-token: ${{ secrets.artifact-token }}
+          immutable-settings-token: ${{ secrets.immutable-settings-token }}
 
       - name: Job record
         if: always()

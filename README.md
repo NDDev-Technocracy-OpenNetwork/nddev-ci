@@ -630,6 +630,11 @@ pre-releases) and never move. Reruns reconcile the same release. `release.yml` a
 outputs `prerelease` (`true` or `false`) so callers can gate stable-only publication steps.
 Deployment stays with the caller.
 
+Enable immutable releases in the repository before publishing. Pass a repository-scoped
+credential with Administration read as the `immutable-settings-token` workflow secret.
+Publication checks the setting before creating a tag and verifies the published release
+before reporting success.
+
 To publish SemVer pre-releases (`alpha`, `beta`, `rc`), commit a single-line file in the
 repository containing `<major>.<minor>.<patch>-<stage>` (for example `2.0.0-alpha`) and pass
 its repository-relative path as `prerelease-file` to both `promote.yml` and `release.yml`.
