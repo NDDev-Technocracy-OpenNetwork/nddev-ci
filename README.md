@@ -689,14 +689,20 @@ use `provenance.yml`; private repositories use release verification.
 
 [job-record](actions/job-record/action.yml) ends each job with a summary and one
 structured `nddev_ci.job.completed` line: source commit, workflow, result, actual
-OS/architecture, duration and available compiler-cache counters. Missing, unreadable, future or
-stale start timestamps leave duration unknown instead of emitting corrupt deltas, and missing
-measured queue time remains unknown. A failed job names its `failure-layer`: `project` for its
-own commands or named reports, `library` for the steps around them, `runner` when preparation or
-a failed command reports an error tied to a declared runner resource, or `upstream` when an
-exhausted external service error (such as a GitHub API or GHCR 5xx or transport failure) stopped
-the job. Every failed job also records a bounded `nddev_ci.failure.reason` code naming the failure
-class across all four layers, without raw log text or secrets.
+OS/architecture, duration and available compiler-cache counters under `nddev_ci.sccache.*`.
+Missing, unreadable, future or stale start timestamps leave duration unknown instead of emitting
+corrupt deltas, and missing measured queue time remains unknown.
+
+`cicd.pipeline.task.run.result` is `success` for a passed job, `cancellation` for `cancelled`,
+or `timeout` when the action receives `timeout` or `timed_out`. The GitHub Actions `job.status`
+context supplies `success`, `failure` or `cancelled`. A failed job records `failure` for its own
+commands or named reports (`project`), or when attribution is missing. It records `error` when
+a library step fails (`library`), a declared runner resource fails (`runner`), or an exhausted
+external service error stops the job (`upstream`).
+
+Failed jobs keep `nddev_ci.failure.layer` when attribution is available and always record a bounded
+`nddev_ci.failure.reason` code without raw log text or secrets. For `error`, `error.type` also
+carries that code. The record message and job summary use the resolved result.
 The runner can
 provide `NDDEV_CI_QUEUE_SECONDS` and `NDDEV_CI_TELEMETRY_FILE`; hosted jobs keep the
 record in the job log. The execution controller owns the SDK, device and generation

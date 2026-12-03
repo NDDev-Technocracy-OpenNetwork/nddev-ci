@@ -12,7 +12,9 @@ inputs:
     description: build, test or deploy.
     default: test
   status:
-    description: The job's status at this point, normally job.status.
+    description: >-
+      The job's status at this point, normally job.status (success, failure or cancelled).
+      An explicit timeout or timed_out also records a timeout.
     required: true
   check-run-id:
     description: >-

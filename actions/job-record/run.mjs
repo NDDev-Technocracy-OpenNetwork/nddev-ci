@@ -8,7 +8,13 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { failureReasonPattern, runnerFailureReasons, upstreamFailureReasons } from "../../lib/project-command.mjs";
 
-const results = { success: "success", failure: "failure", cancelled: "cancellation" };
+const results = {
+  success: "success",
+  failure: "failure",
+  cancelled: "cancellation",
+  timeout: "timeout",
+  timed_out: "timeout",
+};
 // GitHub Actions enforces a 5-day ceiling on self-hosted job execution; older or future timestamps
 // indicate a stale or corrupt start file and are omitted instead of corrupting duration metrics.
 export const MAX_DURATION_SECONDS = 5 * 24 * 60 * 60;
@@ -32,7 +38,7 @@ export function sccache(text) {
 export function record(environment, now = new Date()) {
   const input = (name) => (environment[`INPUT_${name.toUpperCase()}`] ?? "").trim();
   const status = input("status");
-  if (!Object.hasOwn(results, status)) throw new Error("status must be success, failure or cancelled");
+  if (!Object.hasOwn(results, status)) throw new Error(`status must be one of: ${Object.keys(results).join(", ")}`);
   const type = input("task-type") || "test";
   if (!["build", "test", "deploy"].includes(type)) throw new Error("task-type must be build, test or deploy");
   const task = input("task");
@@ -81,6 +87,11 @@ export function record(environment, now = new Date()) {
       if (layer !== "") document["nddev_ci.failure.layer"] = layer;
       document["nddev_ci.failure.reason"] =
         explicitReason || (layer !== "" ? `${layer}-failure` : "job-failure");
+    }
+    const failureLayer = document["nddev_ci.failure.layer"];
+    if (failureLayer && failureLayer !== "project") {
+      document["cicd.pipeline.task.run.result"] = "error";
+      document["error.type"] = document["nddev_ci.failure.reason"];
     }
   }
   const job = input("check-run-id");
@@ -170,7 +181,7 @@ export function record(environment, now = new Date()) {
       throw new Error("canary-result must be match or mismatch");
     document["nddev_ci.receipt.canary_result"] = canaryResult;
   }
-  document.message = `${task} ${results[status]}`;
+  document.message = `${task} ${document["cicd.pipeline.task.run.result"]}`;
   return document;
 }
 
