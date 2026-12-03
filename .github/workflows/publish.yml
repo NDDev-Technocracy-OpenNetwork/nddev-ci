@@ -28,5 +28,3 @@ jobs:
       artifacts: qualify-merge
       initial-version: 0.6.26
       version: ${{ inputs.version }}
-    secrets:
-      immutable-settings-token: ${{ secrets.IMMUTABLE_RELEASE_SETTINGS_TOKEN }}

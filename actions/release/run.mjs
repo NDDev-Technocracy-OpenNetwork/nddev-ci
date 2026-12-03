@@ -195,9 +195,22 @@ export async function main(env = process.env, { uploadBackoffMs } = {}) {
   await recheckAll();
   const settingsToken = input("immutable-settings-token");
   const settingsClient = settingsToken ? client(settingsToken, api, {retryReads: true}) : github;
-  const settings = await settingsClient.json("GET", `/repos/${repository}/immutable-releases`, {optional: true});
-  if (settings?.enabled !== true)
-    refuse("Enable immutable releases in the repository settings before publishing.");
+  await settingsClient.read(`/repos/${repository}/immutable-releases`, {}, async (response) => {
+    if (response.status === 200) {
+      const settings = await response.json();
+      if (settings?.enabled === true) return;
+    } else {
+      await response.body?.cancel();
+    }
+    if (response.status === 200 || response.status === 404)
+      refuse("Enable immutable releases in the repository settings before publishing.");
+    if (response.status === 403 && !settingsToken) {
+      console.log("::notice::Skipped the pre-tag immutable release settings check because the workflow token lacks Administration read.");
+      return;
+    }
+    refuse(`Could not check immutable release settings (HTTP ${response.status}).`,
+      response.status >= 500 && response.status < 600 ? {upstreamReason: "github-5xx"} : undefined);
+  });
   const tag = `v${version}`;
 
   // 4. The tag never moves: it is created at this commit or must already point here.

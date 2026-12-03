@@ -161,7 +161,8 @@ test("release action publishes immutable pre-releases, stable releases and recon
   };
   async function exercise({
     stage, tags = [], existingRelease = null, prereleaseFile = ".github/prerelease",
-    settings = {enabled: true}, publishedImmutable = true, failure,
+    settings = {enabled: true}, settingsStatus = 200, settingsToken = "settings-fixture",
+    publishedImmutable = true, failure,
   }) {
     const calls = [];
     let createdRelease = existingRelease;
@@ -179,8 +180,8 @@ test("release action publishes immutable pre-releases, stable releases and recon
         }
         if (req.url === "/repos/owner/project/git/matching-refs/tags/v") return res.end(JSON.stringify(tags));
         if (req.url === "/repos/owner/project/immutable-releases") {
-          assert.equal(req.headers.authorization, "Bearer settings-fixture");
-          return settings ? res.end(JSON.stringify(settings)) : res.writeHead(404).end();
+          assert.equal(req.headers.authorization, `Bearer ${settingsToken || "fixture"}`);
+          return res.writeHead(settingsStatus).end(JSON.stringify(settings));
         }
         assert.equal(req.headers.authorization, "Bearer fixture");
         if (req.url.startsWith("/repos/owner/project/git/ref/tags/")) {
@@ -221,7 +222,7 @@ test("release action publishes immutable pre-releases, stable releases and recon
       GITHUB_REPOSITORY: "owner/project", GITHUB_SHA: sha, GITHUB_REF: "refs/heads/main",
       GITHUB_API_URL: url, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary,
       "INPUT_GITHUB-TOKEN": "fixture", "INPUT_WAIT-MINUTES": "0", "INPUT_PRERELEASE-FILE": prereleaseFile,
-      "INPUT_IMMUTABLE-SETTINGS-TOKEN": "settings-fixture",
+      "INPUT_IMMUTABLE-SETTINGS-TOKEN": settingsToken,
     };
     if (failure) {
       await assert.rejects(runRelease(env), failure);
@@ -269,12 +270,26 @@ test("release action publishes immutable pre-releases, stable releases and recon
     existingRelease: {id: 77, tag_name: "v2.0.0-alpha.1", draft: false, immutable: true, prerelease: false, assets: [], html_url: "https://github.com/owner/project/releases/tag/v2.0.0-alpha.1"},
   }), /disagrees on prerelease/);
 
-  for (const settings of [{enabled: false}, null]) {
-    const disabled = await exercise({stage: null, settings, failure: /Enable immutable releases/});
-    assert.ok(disabled.calls.some(({url}) => url.endsWith("/immutable-releases")));
-    assert.ok(disabled.calls.every(({method}) => method === "GET"));
+  for (const settingsToken of ["settings-fixture", ""]) {
+    for (const settingsStatus of [200, 404]) {
+      const disabled = await exercise({stage: null, settings: {enabled: false}, settingsStatus, settingsToken,
+        failure: /Enable immutable releases/});
+      assert.ok(disabled.calls.some(({url}) => url.endsWith("/immutable-releases")));
+      assert.ok(disabled.calls.every(({method}) => method === "GET"));
+    }
   }
-  const mutable = await exercise({stage: null, publishedImmutable: false, failure: /release v0\.1\.0 is not immutable/});
+  const denied = await exercise({stage: null, settingsStatus: 403, failure: /Could not check immutable release settings \(HTTP 403\)/});
+  assert.ok(denied.calls.every(({method}) => method === "GET"));
+
+  const log = t.mock.method(console, "log", () => {});
+  const defaultToken = {stage: null, settingsToken: "", settingsStatus: 403};
+  const immutable = await exercise(defaultToken);
+  assert.equal(immutable.result.state, "published");
+  const notices = () => log.mock.calls.filter(({arguments: [message]}) => message.startsWith("::notice::"));
+  assert.equal(notices().length, 1);
+  assert.match(notices()[0].arguments[0], /workflow token lacks Administration read/);
+  const mutable = await exercise({...defaultToken, publishedImmutable: false, failure: /release v0\.1\.0 is not immutable/});
   assert.deepEqual(mutable.calls.slice(-2).map(({method, url}) => [method, url]),
     [["PATCH", "/repos/owner/project/releases/77"], ["GET", "/repos/owner/project/releases/77"]]);
+  assert.equal(notices().length, 2);
 });
