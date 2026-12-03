@@ -34,13 +34,33 @@ test("the record uses OpenTelemetry CI/CD and VCS names and maps the job status"
   assert.equal(document["vcs.ref.head.revision"], "a".repeat(40));
   assert.equal(document["os.type"], "linux");
   assert.equal(document["host.arch"], "amd64");
-  assert.equal(record({ ...base, INPUT_STATUS: "failure" })["severity"], "ERROR");
-  assert.equal(record({ ...base, INPUT_STATUS: "cancelled" })["cicd.pipeline.task.run.result"], "cancellation");
   for (const status of ["", "skipped", "SUCCESS"])
     assert.throws(() => record({ ...base, INPUT_STATUS: status }), /status/);
   assert.throws(() => record({ ...base, INPUT_TASK: "x\ny" }), /task/);
   assert.throws(() => record({ ...base, "INPUT_TASK-TYPE": "lint" }), /task-type/);
 });
+
+for (const [status, attribution, result, layer, errorType] of [
+  ["success", {}, "success"],
+  ["failure", {}, "failure"],
+  ["failure", { "INPUT_FAILURE-LAYER": "project" }, "failure", "project"],
+  ["failure", { "INPUT_FAILURE-LAYER": "library" }, "error", "library", "library-failure"],
+  ["failure", { "INPUT_FAILURE-LAYER": "upstream", "INPUT_UPSTREAM-REASON": "github-5xx" }, "error", "upstream", "github-5xx"],
+  ["failure", { "INPUT_FAILURE-LAYER": "project", "INPUT_RUNNER-REASON": "docker-timeout" }, "error", "runner", "docker-timeout"],
+  ["cancelled", { "INPUT_FAILURE-LAYER": "library" }, "cancellation"],
+  ["timeout", { "INPUT_FAILURE-LAYER": "library" }, "timeout"],
+  ["timed_out", {}, "timeout"],
+]) {
+  test(`job status ${status} with ${layer ?? "no resolved layer"} records ${result}`, () => {
+    const document = record({ ...base, ...attribution, INPUT_STATUS: status });
+    assert.equal(document["cicd.pipeline.task.run.result"], result);
+    assert.equal(document["nddev_ci.failure.layer"], layer);
+    assert.equal(document["error.type"], errorType);
+    if (errorType) assert.equal(document["nddev_ci.failure.reason"], errorType);
+    assert.equal(document.severity, result === "success" ? "INFO" : "ERROR");
+    assert.equal(document.message, `short check ${result}`);
+  });
+}
 
 test("the job's numeric GitHub ID joins the record to its job, beside the job's key", () => {
   const document = record({ ...base, "INPUT_CHECK-RUN-ID": "61234567890" });
@@ -110,11 +130,16 @@ test("the record reaches the runner's telemetry file only by an absolute regular
   const quiet = { log: () => {} };
   try {
     const sink = path.join(root, "ci.jsonl");
-    main({ ...base, NDDEV_CI_TELEMETRY_FILE: sink, GITHUB_STEP_SUMMARY: path.join(root, "summary.md") }, quiet);
-    main({ ...base, INPUT_STATUS: "failure", NDDEV_CI_TELEMETRY_FILE: sink }, quiet);
+    const summary = path.join(root, "summary.md");
+    const environment = { ...base, NDDEV_CI_TELEMETRY_FILE: sink, GITHUB_STEP_SUMMARY: summary };
+    main(environment, quiet);
+    main({ ...environment, INPUT_STATUS: "failure", "INPUT_FAILURE-LAYER": "library" }, quiet);
+    main({ ...environment, INPUT_STATUS: "timed_out" }, quiet);
     const lines = readFileSync(sink, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    assert.deepEqual(lines.map((line) => line["cicd.pipeline.task.run.result"]), ["success", "failure"]);
-    assert.match(readFileSync(path.join(root, "summary.md"), "utf8"), /short check: success/);
+    const results = ["success", "error", "timeout"];
+    assert.deepEqual(lines.map((line) => line["cicd.pipeline.task.run.result"]), results);
+    assert.deepEqual(readFileSync(summary, "utf8").match(/^### short check: \w+$/gm),
+      results.map((result) => `### short check: ${result}`));
     assert.throws(() => main({ ...base, NDDEV_CI_TELEMETRY_FILE: "relative.jsonl" }, quiet), /absolute path/);
     assert.throws(() => main({ ...base, NDDEV_CI_TELEMETRY_FILE: root }, quiet), /regular file/);
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -157,7 +182,6 @@ test("a fixed runner reason overrides layer and reason only for a failed job", (
     "INPUT_RUNNER-REASON": "docker-timeout",
   };
   const failed = record({ ...base, ...source, INPUT_STATUS: "failure" });
-  assert.equal(failed["cicd.pipeline.task.run.result"], "failure");
   assert.equal(failed["nddev_ci.failure.layer"], "runner");
   assert.equal(failed["nddev_ci.failure.reason"], "docker-timeout");
   assert.equal(record({ ...base, INPUT_STATUS: "failure", "INPUT_FAILURE-LAYER": "library",
