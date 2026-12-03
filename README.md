@@ -729,6 +729,9 @@ Promotion and publication accept optional `required-workflows`, one workflow fil
 Every additional workflow must qualify the same exact source/branch/event with its latest attempt,
 and all receipts are checked again before writes. `check-workflow` remains the artifact source.
 The library itself requires its portable floor and artifact-transfer smoke alongside `ci.yml`.
+After a partial rerun, a checked OCI artifact can come from an earlier attempt of the same run.
+The transfer checks the completed attempts in GitHub Actions and uses the newest matching OCI
+manifest. Each manifest must belong to the exact run and attempt and be as recent as that attempt.
 
 ## Merge on green without branch rules
 

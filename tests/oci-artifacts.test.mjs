@@ -522,6 +522,115 @@ test("OCI transfer refuses concurrent overwrite, tampered blobs and missing pack
   }
 });
 
+test("qualified OCI transfer uses the newest manifest for each artifact after a partial rerun", async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "oci-attempts-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const reg = await startOciRegistry();
+  t.after(() => reg.close());
+  const now = Date.now();
+  const started = [(new Date(now - 60000)).toISOString(), (new Date(now - 10000)).toISOString()];
+  const row = (attempt) => ({
+    id: 77, run_number: 5, run_attempt: attempt, head_sha: where.sha, head_branch: where.branch, event: where.event,
+    path: where.workflowPath, status: "completed", conclusion: attempt === 2 ? "success" : "failure",
+    run_started_at: started[attempt - 1], repository: { full_name: where.repository },
+    head_repository: { full_name: where.repository },
+  });
+  const selection = { schema_version: 1, ...where, run_id: 77, run_number: 5, run_attempt: 2, run_started_at: started[1] };
+  let attemptRow = row;
+  const attemptRequests = [];
+  const api = await startHttp((req, res) => {
+    assert.equal(req.headers.authorization, "Bearer fixture-token");
+    const route = req.url;
+    const attempt = /\/actions\/runs\/77\/attempts\/(\d+)$/.exec(route);
+    let data;
+    if (attempt) {
+      const number = Number(attempt[1]);
+      attemptRequests.push(number);
+      data = attemptRow(number);
+    } else if (route.includes("/actions/workflows/")) {
+      data = { total_count: 1, workflow_runs: [row(2)] };
+    } else {
+      return res.writeHead(404).end();
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(data));
+  });
+  t.after(() => api.close());
+
+  const tag = (runAttempt, name) => `${packageName(where.repository)}:${artifactTag(77, runAttempt, name)}`;
+  async function push(name, file, bytes, runAttempt) {
+    writeFileSync(path.join(root, file), bytes);
+    return pushOciArtifact({
+      ...where, runId: 77, runAttempt, name, pathsText: file, cwd: root, allowedRoots: [root],
+      token: "fixture-token", registryUrl: reg.url,
+    });
+  }
+  function replaceManifest(key, update) {
+    const manifest = JSON.parse(reg.manifests.get(key).bytes);
+    update(manifest.annotations);
+    const bytes = Buffer.from(JSON.stringify(manifest));
+    const digest = sha(bytes);
+    reg.manifests.set(key, { bytes, digest });
+    return `${new URL(reg.url).host}/${packageName(where.repository)}@${digest}`;
+  }
+  async function transfer(label, names = "linux\nmacos") {
+    return transferArtifacts(client("fixture-token", api.url), selection, names, path.join(root, label),
+      { private: true, githubToken: "fixture-token", registryUrl: reg.url });
+  }
+  await push("linux", "linux.bin", "original linux", 1);
+  const linuxV1 = replaceManifest(tag(1, "linux"), (annotations) => {
+    annotations["org.nddev.ci.created_at"] = new Date(now - 30000).toISOString();
+  });
+  const macos = await push("macos", "macos.bin", "rerun macos", 2);
+
+  await t.test("uses the first-attempt Linux upload and the second-attempt macOS upload", async () => {
+    const result = await transfer("partial");
+    assert.deepEqual(result.artifacts.map(({ reference }) => reference), [linuxV1, macos.reference]);
+    assert.equal(readFileSync(path.join(root, "partial", "linux.bin"), "utf8"), "original linux");
+    assert.equal(readFileSync(path.join(root, "partial", "macos.bin"), "utf8"), "rerun macos");
+    assert.deepEqual(attemptRequests, [2, 1]);
+  });
+
+  await t.test("refuses a manifest when the earlier Actions attempt has different source or is incomplete", async () => {
+    for (const invalid of [{ head_sha: "b".repeat(40) }, { status: "queued" }]) {
+      attemptRow = (attempt) => attempt === 1 ? { ...row(attempt), ...invalid } : row(attempt);
+      await assert.rejects(transfer("invalid-attempt"), /differs from the qualified run at attempt 1/);
+    }
+    assert.equal(existsSync(path.join(root, "invalid-attempt")), false);
+    attemptRow = row;
+  });
+
+  const linuxV2 = await push("linux", "linux.bin", "rerun linux", 2);
+  await t.test("prefers a newer OCI upload without inspecting older attempts", async () => {
+    const before = attemptRequests.length;
+    const result = await transfer("newer");
+    assert.equal(result.artifacts[0].reference, linuxV2.reference);
+    assert.equal(readFileSync(path.join(root, "newer", "linux.bin"), "utf8"), "rerun linux");
+    assert.deepEqual(attemptRequests.slice(before), [2]);
+  });
+
+  const latest = reg.manifests.get(tag(2, "linux"));
+  await t.test("refuses an earlier manifest when a newer manifest appears during transfer", async () => {
+    reg.manifests.delete(tag(2, "linux"));
+    attemptRow = (attempt) => {
+      if (attempt === 1) reg.manifests.set(tag(2, "linux"), latest);
+      return row(attempt);
+    };
+    await assert.rejects(transfer("changed"), /A newer OCI artifact linux appeared during transfer/);
+    assert.equal(existsSync(path.join(root, "changed")), false);
+    attemptRow = row;
+  });
+
+  for (const [field, value] of [["sha", "b".repeat(40)], ["run_id", "78"], ["run_attempt", "3"]]) {
+    await t.test(`refuses a newer manifest with foreign ${field}`, async () => {
+      replaceManifest(tag(2, "linux"), (annotations) => { annotations[`org.nddev.ci.${field}`] = value; });
+      await assert.rejects(transfer(field, "linux"), /ownership, commit, branch, run or attempt differs/);
+      assert.equal(existsSync(path.join(root, field)), false);
+      reg.manifests.set(tag(2, "linux"), latest);
+    });
+  }
+});
+
 test("private promote, checked-artifacts, release and oci-artifact actions use GHCR and never hit Actions artifacts API", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "oci-actions-"));
   const reg = await startOciRegistry();
