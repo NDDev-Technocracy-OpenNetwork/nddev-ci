@@ -21,7 +21,9 @@ on:
         type: string
         default: merge-on-green
       environment:
-        description: The caller's environment holding PROMOTION_KEY.
+        description: >-
+          The caller's environment holding PROMOTION_KEY.
+          Set to an empty string to read PROMOTION_KEY from repository secrets without a GitHub environment.
         type: string
         default: promotion
       runner:

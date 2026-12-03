@@ -832,8 +832,9 @@ The tool makes read-only API calls and prints one JSON receipt. A `ready` receip
 the repository, SHA, pull request number and base. The service must match that identity,
 re-read the pull request before writing, guard against a changed head and verify the result.
 
-If the trusted service is unavailable, call the workflow with `environment: ''` and omit
-`PROMOTION_KEY`. The job summary gives the manual step for a qualified candidate.
+To run either writer workflow without a GitHub environment, set `environment: ''`. A trusted
+caller can pass a repository-level `PROMOTION_KEY` with `secrets: inherit`. If the key is absent,
+the job summary gives the manual step for a qualified candidate.
 
 | Step | Manual action |
 | --- | --- |

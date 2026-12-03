@@ -33,7 +33,11 @@ if [ -z "$KEY" ]; then
     } >> "$GITHUB_STEP_SUMMARY"
     ;;
   esac
-  printf 'Configure **PROMOTION_KEY** in the **%s** environment, or enroll an external trusted writer.\n' "$KEY_ENVIRONMENT" >> "$GITHUB_STEP_SUMMARY"
+  if [ -n "${KEY_ENVIRONMENT:-}" ]; then
+    printf 'Configure **PROMOTION_KEY** in the **%s** environment, or enroll an external trusted writer.\n' "$KEY_ENVIRONMENT"
+  else
+    printf 'Configure **PROMOTION_KEY** as a repository secret, or enroll an external trusted writer.\n'
+  fi >> "$GITHUB_STEP_SUMMARY"
   exit 1
 fi
 
