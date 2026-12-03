@@ -33,6 +33,8 @@ import {
   verifySignedReceipt,
 } from "../lib/step-receipts.mjs";
 
+import { writeSdkRegistry } from "./fixtures/sdk-registry.mjs";
+
 const withJust = { skip: spawnSync("just", ["--version"]).status === 0 ? false : "just is not on PATH" };
 const wfSha = "a".repeat(40);
 const otherWfSha = "b".repeat(40);
@@ -765,6 +767,7 @@ test("actions/recipe reuses verified gateway receipt and skips re-running the re
     const baseEnv = {
       ...process.env, ...makeEnv(dir, tempDir, gateway.url),
       INPUT_MANAGED: "true", INPUT_RECIPE: "lint", INPUT_ARGUMENTS: "[]",
+      NDDEV_CI_REGISTRY_SNAPSHOT: writeSdkRegistry(tempDir, {just: [justVersion]}),
       "INPUT_WORKING-DIRECTORY": ".", INPUT_JUSTFILE: "justfile",
       "INPUT_RECEIPT-INPUTS": JSON.stringify({ "reuse-receipts": true, "cache-epoch": "1", "canary-percent": 0 }),
       ACTIONS_ID_TOKEN_REQUEST_TOKEN: "must-not-leak-to-just",

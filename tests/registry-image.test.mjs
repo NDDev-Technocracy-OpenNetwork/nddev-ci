@@ -172,7 +172,7 @@ test("image kind resolves and checks OCI references, hosted runner images and Do
       NDDEV_CI_REGISTRY_SNAPSHOT: snapPath,
     }), /outside the registry snapshot/);
 
-    // Hosted image-builder resolver honors explicit inputs, validates against snapshot and refuses managed runners.
+    // Hosted image-builder resolver honors explicit inputs, and validates against the protected snapshot when provided.
     const resolved = resolveHostedImageBuilder({
       RUNNER_ENVIRONMENT: "github-hosted",
       NDDEV_CI_REGISTRY_SNAPSHOT: snapPath,
@@ -182,8 +182,7 @@ test("image kind resolves and checks OCI references, hosted runner images and Do
     assert.equal(resolved.buildxVersion, "v0.39.1");
     assert.throws(() => resolveHostedImageBuilder({
       RUNNER_ENVIRONMENT: "self-hosted",
-      NDDEV_CI_REGISTRY_SNAPSHOT: snapPath,
-    }), /Managed runners cannot read hosted compatibility pins/);
+    }), /requires NDDEV_CI_REGISTRY_SNAPSHOT/);
     assert.throws(() => resolveHostedImageBuilder({
       RUNNER_ENVIRONMENT: "github-hosted",
       NDDEV_CI_REGISTRY_SNAPSHOT: snapPath,

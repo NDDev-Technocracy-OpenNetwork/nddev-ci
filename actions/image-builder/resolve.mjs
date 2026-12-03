@@ -1,12 +1,9 @@
-// Resolves Buildx and BuildKit versions for actions/image-builder.
-// Managed runners verify against NDDEV_CI_REGISTRY_SNAPSHOT when present and never read hosted pins.
-// Hosted runners take explicit caller inputs, validate against any snapshot, or fall back to hosted compatibility pins.
+// Resolve and verify the image builder against the job's registry source.
 import { spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
-import { hostedImageBuilderPin } from "../../lib/hosted-compat-pins.mjs";
 import {
   checkImageReference,
-  loadRegistrySnapshot,
+  loadRegistrySource,
   resolveBuildkitImage,
   resolveToolchain,
 } from "../../lib/registry-resolve.mjs";
@@ -17,39 +14,28 @@ const buildxVersionPattern = /^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]
 const buildkitImagePattern = /^[a-z0-9./_-]+:v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)@sha256:[0-9a-f]{64}$/;
 
 export function resolveHostedImageBuilder(environment = process.env) {
-  const snapshot = loadRegistrySnapshot(environment);
+  const snapshot = loadRegistrySource(environment);
   const explicitBuildx = (environment.INPUT_BUILDX_VERSION ?? "").trim();
   const explicitBuildkit = (environment.INPUT_BUILDKIT_IMAGE ?? "").trim();
-  let cachedFallback = null;
-  const fallback = () => (cachedFallback ??= hostedImageBuilderPin(environment));
-
-  const buildxRaw =
-    explicitBuildx ||
-    (snapshot ? resolveToolchain(snapshot, "buildx").version : "") ||
-    fallback().buildxVersion;
+  const buildxRaw = explicitBuildx || resolveToolchain(snapshot, "buildx").version;
   if (!buildxVersionPattern.test(buildxRaw)) {
     throw new ActionError(`Buildx version must be an exact semantic version: ${buildxRaw}.`);
   }
   const buildxVersion = buildxRaw.startsWith("v") ? buildxRaw : `v${buildxRaw}`;
 
-  const buildkitImage =
-    explicitBuildkit ||
-    (snapshot ? resolveBuildkitImage(snapshot, "", { optional: true }) : "") ||
-    fallback().buildkitImage;
+  if (explicitBuildx) resolveToolchain(snapshot, "buildx", buildxVersion.slice(1));
+
+  const buildkitImage = explicitBuildkit || resolveBuildkitImage(snapshot);
   if (!buildkitImagePattern.test(buildkitImage)) {
     throw new ActionError("BuildKit image must be pinned by exact version tag and @sha256 digest.");
   }
 
-  if (snapshot) {
-    resolveToolchain(snapshot, "buildx", buildxVersion.slice(1));
-    checkImageReference(snapshot, buildkitImage);
-  }
+  if (explicitBuildkit) checkImageReference(snapshot, buildkitImage);
   return { buildxVersion, buildkitImage };
 }
 
 export function verifyManagedBuildx(environment = process.env) {
-  const snapshot = loadRegistrySnapshot(environment);
-  if (!snapshot) return { checked: false };
+  const snapshot = loadRegistrySource(environment, { managed: true });
   const result = spawnSync("docker", ["buildx", "version"], {
     env: environment,
     encoding: "utf8",

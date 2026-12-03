@@ -2,7 +2,7 @@ name: Hosted SDK helper step
 description: Run one local Node helper for hosted or managed SDK preparation without third-party script wrappers.
 inputs:
   step:
-    description: Helper command to execute (validate, verify, bun, flutter, dart or android).
+    description: Helper command to execute (validate, verify, bun, flutter, dart, android or osv-scanner).
     required: true
 outputs:
   bootstrap:
@@ -11,6 +11,10 @@ outputs:
     description: Exact tool-cache key for hosted SDK restoration.
   cache-paths:
     description: Tool-cache paths to restore and retain on hosted runners.
+  tools:
+    description: Tool selections for the checksummed installer.
+  osv-scanner-version:
+    description: OSV Scanner selection for direct verified asset installation.
   selection:
     description: Validated SDK selections passed from validate to verify.
   url:

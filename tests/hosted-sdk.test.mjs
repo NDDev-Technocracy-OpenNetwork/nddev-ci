@@ -1,15 +1,68 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { runInNewContext } from "node:vm";
 import path from "node:path";
-import { cachePlan, imageKey, javaVersion, main, managedPython, managedTools, selections, supported, verify } from "../actions/hosted-sdk/run.mjs";
+import { cachePlan as planCache, imageKey, javaVersion, main as run, managedPython, managedTools, selections as select, supported, verify as verifySdk } from "../actions/hosted-sdk/run.mjs";
 import { selectRelease } from "../actions/hosted-sdk/flutter.mjs";
 import { dartArchive, dartDigest } from "../actions/hosted-sdk/dart.mjs";
 import { parseAndroidPackage, parseAndroidSdkSpec, writeAndroidLicenses } from "../actions/hosted-sdk/android.mjs";
 
+import { writeSdkRegistry } from "./fixtures/sdk-registry.mjs";
+import { loadRegistrySource, resolveTool } from "../lib/registry-resolve.mjs";
+
 const hosted = {SDK_RUNNER_ENVIRONMENT: "github-hosted"};
+
+const directory = mkdtempSync(path.join(tmpdir(), "sdk-registry-"));
+after(() => rmSync(directory, {recursive: true, force: true}));
+const fixtureRegistry = writeSdkRegistry(directory, {
+  node: [...new Set(["26.13.1", "26.13.0", "0.0.0", process.versions.node])],
+  python: ["3.15.2", "3.14.10", "3.13.18"],
+  rust: ["1.100.0", "1.99.1"],
+  dart: ["3.14.1", "3.13.5", "3.13.4"],
+  jdk: ["27.0.1.1", "25.0.5.1", "25.0.5", "25.0.4.1"],
+  go: ["1.27.4", "1.27.3"],
+  "flutter+dart": ["3.50.1", "3.47.9", "3.44.1"],
+  bun: ["1.4.5", "1.4.4", "1.4.6"],
+  uv: ["0.13.10", "0.13.7"],
+  dotnet: ["11.0.100"],
+  ruby: ["4.0.10"],
+  just: ["1.59.0"],
+  "cargo-nextest": {kind: "tool", versions: ["0.9.151"]},
+  "cargo-deny": {kind: "tool", versions: ["0.20.2"]},
+  "fixture-ci-tool": {kind: "tool", versions: ["1.1.0", "1.0.0", "2.0.0"]},
+  "missing-ci-tool": {kind: "tool", versions: ["1.0.0"]},
+  cmake: {kind: "tool", versions: ["4.5.1"]},
+  maven: {kind: "tool", versions: ["3.10.2"]},
+  "bats-core": {kind: "tool", versions: ["1.14.0"]},
+  "android-platform": ["37.0"],
+  "android-platform-tools": ["37.0.3", "37.0.2"],
+  "android-cmdline-tools": ["23.0"],
+  "android-build-tools": ["37.0.0"],
+  "android-ndk": ["28.2.13676358"],
+});
+const withRegistry = (env) => ({...env, NDDEV_CI_REGISTRY_SNAPSHOT: fixtureRegistry});
+const selections = (env) => select(withRegistry(env));
+const verify = (env) => verifySdk(withRegistry(env));
+const main = (mode, env) => run(mode, withRegistry(env));
+const cachePlan = (env, platform) => planCache(withRegistry(env), platform);
+
+test("public toolchain names and OSV resolve from the release without protected inputs", (t) => {
+  assert.deepEqual(Object.keys(select({...hosted, SDK_TOOLCHAINS: "rust,node,jdk"})).sort(), ["java", "node", "rust"]);
+  assert.throws(() => select({...hosted, SDK_TOOLS: "osv-scanner@0.0.0"}), /outside the snapshot/);
+  assert.throws(() => select({...hosted, SDK_TOOLS: "unregistered-tool@1.0.0"}), /does not declare/);
+  const folder = mkdtempSync(path.join(tmpdir(), "hosted-osv-sdk-"));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  for (const selection of ["osv-scanner", "osv-scanner@" + resolveTool(loadRegistrySource(hosted), "osv-scanner").version]) {
+    const output = path.join(folder, selection);
+    run("validate", {...hosted, SDK_TOOLS: selection, GITHUB_OUTPUT: output});
+    const text = readFileSync(output, "utf8");
+    assert.match(text, /^tools=$/m);
+    assert.match(text, /^osv-scanner-version=\d+\.\d+\.\d+$/m);
+    assert.match(text, /"SDK_TOOLS":"osv-scanner@/);
+  }
+});
 
 test("only exact caller versions can select SDK downloads", () => {
   assert.deepEqual(selections(hosted), {});
@@ -314,9 +367,10 @@ test("the image key comes from ImageOS or from the system's own release", () => 
   assert.throws(() => imageKey({}, "freebsd", linux, "14.1"), /image is unknown/);
 });
 
-test("tools are exact name@version entries, each name once", () => {
+test("tools accept bare registry names and exact versions, each name once", () => {
   selections({...hosted, SDK_TOOLS: "cargo-nextest@0.9.151,cargo-deny@0.20.2,just@1.59.0"});
-  for (const value of ["cargo-nextest", "cargo-nextest@latest", "cargo-nextest@0.9", "Cargo@1.0.0",
+  selections({...hosted, SDK_TOOLS: "cargo-nextest"});
+  for (const value of ["unregistered-tool", "cargo-nextest@latest", "cargo-nextest@0.9", "Cargo@1.0.0",
     "a@1.0.0,a@1.0.1", "a@1.0.0;b@1.0.0", "a@1.0.0, b@1.0.0", "a@01.0.0"])
     assert.throws(() => selections({...hosted, SDK_TOOLS: value}), value);
 });

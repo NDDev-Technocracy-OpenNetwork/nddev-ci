@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, readdirSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { loadRegistrySnapshot, resolveTool, resolveToolchain } from "../../lib/registry-resolve.mjs";
-import { ActionError } from "../../lib/release-asset.mjs";
+import { githubReleaseAsset, loadRegistrySource, resolveTool, resolveToolchain, resolveToolDigest, measureToolVersion } from "../../lib/registry-resolve.mjs";
+import { ActionError, downloadAsset } from "../../lib/release-asset.mjs";
 import { managedRunner } from "../../lib/runner-profile.mjs";
 import {
   androidCachePaths,
@@ -39,49 +39,34 @@ function resolveToolsList(rawTools, snapshot) {
     if (!entry) {
       throw new ActionError("Tools must be comma-separated name@exact-version entries, each name once.");
     }
-    const at = entry.indexOf("@");
-    if (at === -1) {
-      if (!snapshot || !bareNamePattern.test(entry)) {
-        throw new ActionError("Tools must be comma-separated name@exact-version entries, each name once.");
-      }
-      if (seen.has(entry)) {
-        throw new ActionError("Tools must be comma-separated name@exact-version entries, each name once.");
-      }
-      seen.add(entry);
-      const version = resolveTool(snapshot, entry).version;
-      if (!exactSemverPattern.test(version)) {
-        throw new ActionError(`Resolved tool ${entry} version ${version} is not an exact stable version.`);
-      }
-      resolved.push(`${entry}@${version}`);
-      continue;
-    }
-    const name = entry.slice(0, at);
-    const version = entry.slice(at + 1);
-    if (!bareNamePattern.test(name) || !exactSemverPattern.test(version) || seen.has(name)) {
-      throw new ActionError("Tools must be comma-separated name@exact-version entries, each name once.");
+    const [name, version = "", extra] = entry.split("@");
+    if (!bareNamePattern.test(name) || (entry.includes("@") && !exactSemverPattern.test(version)) ||
+        extra !== undefined || seen.has(name)) {
+      throw new ActionError("Tools must be comma-separated names or name@exact-version entries, each name once.");
     }
     seen.add(name);
-    if (snapshot) resolveTool(snapshot, name, version);
-    resolved.push(`${name}@${version}`);
+    const resolvedVersion = resolveTool(snapshot, name, version).version;
+    if (!exactSemverPattern.test(resolvedVersion)) {
+      throw new ActionError(`Resolved tool ${name} version ${resolvedVersion} is not an exact stable version.`);
+    }
+    resolved.push(`${name}@${resolvedVersion}`);
   }
   return resolved.join(",");
 }
 
-export function resolveSelectionEnvironment(environment) {
-  managedRunner(environment.SDK_RUNNER_ENVIRONMENT, environment.SDK_MANAGED);
-  const snapshot = loadRegistrySnapshot(environment);
+export function resolveSelectionEnvironment(environment, { notice = !environment.SDK_SELECTION } = {}) {
+  const managed = managedRunner(environment.SDK_RUNNER_ENVIRONMENT, environment.SDK_MANAGED);
+  const snapshot = { ...loadRegistrySource(environment, { managed }), notice };
   const resolvedEnv = { ...environment };
   const selected = {};
 
   const requestedToolchains = (environment.SDK_TOOLCHAINS ?? "").trim();
   const requestedAndroidFromToolchains = [];
   if (requestedToolchains !== "") {
-    if (!snapshot) {
-      throw new ActionError("Selecting toolchains by registry name requires NDDEV_CI_REGISTRY_SNAPSHOT.");
-    }
     const seen = new Set();
     for (const item of requestedToolchains.split(",")) {
-      const name = item.trim();
+      const itemName = item.trim();
+      const name = itemName === "jdk" ? "java" : itemName;
       if (!name || seen.has(name)) {
         throw new ActionError(`Unknown or duplicate toolchain selection: ${JSON.stringify(item)}.`);
       }
@@ -115,7 +100,7 @@ export function resolveSelectionEnvironment(environment) {
     const exact = name === "java" ? exactJavaPattern : exactSemverPattern;
     if (!exact.test(version))
       throw new ActionError(`The ${name} selection must be an exact stable version.`);
-    if (snapshot) resolveToolchain(snapshot, name, version);
+    resolveToolchain(snapshot, name, version);
     selected[name] = version;
   }
 
@@ -185,7 +170,7 @@ export function imageKey(environment, platform = process.platform, readRelease =
 // The macOS Python build installs its framework under /Library/Frameworks and leaves only links in
 // the tool cache, so a restored copy would be broken there; it is prepared fresh instead.
 export function cachePlan(environment, platform = process.platform) {
-  const { selected, android } = resolveSelectionEnvironment(environment);
+  const { selected, android } = resolveSelectionEnvironment(environment, { notice: false });
   if (managedRunner(environment.SDK_RUNNER_ENVIRONMENT, environment.SDK_MANAGED)) return {key: "", paths: []};
   const root = environment.RUNNER_TOOL_CACHE;
   const parts = Object.keys(toolCacheNames).filter((name) => selected[name] &&
@@ -510,6 +495,25 @@ function mergeSelection(environment) {
   return { ...parsed, ...environment };
 }
 
+export async function installOsvScanner(environment = process.env) {
+  const snapshot = { ...loadRegistrySource(environment, { managed: false }), notice: false };
+  const pin = resolveToolDigest(snapshot, "osv-scanner", { version: environment.SDK_OSV_SCANNER_VERSION });
+  if (!environment.RUNNER_TEMP || !path.isAbsolute(environment.RUNNER_TEMP) || !environment.GITHUB_PATH)
+    throw new ActionError("Preparing OSV Scanner requires RUNNER_TEMP and GITHUB_PATH.");
+  const directory = mkdtempSync(path.join(environment.RUNNER_TEMP, "nddev-osv-"));
+  const binary = path.join(directory, process.platform === "win32" ? "osv-scanner.exe" : "osv-scanner");
+  try {
+    await downloadAsset(githubReleaseAsset(pin), binary, environment.SDK_GITHUB_TOKEN);
+    chmodSync(binary, 0o755);
+    if (measureToolVersion(binary, "osv-scanner", environment) !== pin.version)
+      throw new ActionError("The downloaded OSV Scanner reports a different version.");
+    appendFileSync(environment.GITHUB_PATH, directory + "\n");
+  } catch (error) {
+    rmSync(directory, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 export function main(mode, environment = process.env) {
   if (mode === "validate") {
     const { selected, resolvedEnv, tools, android } = resolveSelectionEnvironment(environment);
@@ -519,9 +523,12 @@ export function main(mode, environment = process.env) {
     const versionOutputs = names
       .map((name) => `${name}-version=${selected[name] ?? ""}`)
       .join("\n");
+    const toolSelections = tools.split(",").filter(Boolean);
+    const osvScanner = toolSelections.find((entry) => entry.startsWith("osv-scanner@"));
+    const installerTools = toolSelections.filter((entry) => entry !== osvScanner).join(",");
     if (environment.GITHUB_OUTPUT)
       appendFileSync(environment.GITHUB_OUTPUT,
-        `bootstrap=${!managedRunner(environment.SDK_RUNNER_ENVIRONMENT, environment.SDK_MANAGED)}\ncache-key=${plan.key}\nselection=${selection}\n${versionOutputs}\nandroid-sdk=${android.normalized}\ntools=${tools}\ncache-paths<<NDDEV_SDK_PATHS\n${plan.paths.join("\n")}\nNDDEV_SDK_PATHS\n`);
+        `bootstrap=${!managedRunner(environment.SDK_RUNNER_ENVIRONMENT, environment.SDK_MANAGED)}\ncache-key=${plan.key}\nselection=${selection}\n${versionOutputs}\nandroid-sdk=${android.normalized}\ntools=${installerTools}\nosv-scanner-version=${osvScanner?.split("@")[1] ?? ""}\ncache-paths<<NDDEV_SDK_PATHS\n${plan.paths.join("\n")}\nNDDEV_SDK_PATHS\n`);
     return;
   }
   if (mode !== "verify") throw new ActionError("Unknown hosted SDK command.");

@@ -17,13 +17,12 @@ import { pathToFileURL } from "node:url";
 
 import { ActionError, downloadAsset } from "../../lib/release-asset.mjs";
 import { extract } from "../../lib/native-member.mjs";
-import { hostedJustPin } from "../../lib/hosted-compat-pins.mjs";
 import { runProjectCommand } from "../../lib/project-command.mjs";
 import {
   findManagedTool,
-  loadRegistrySnapshot,
+  githubReleaseAsset,
+  loadRegistrySource,
   measureToolVersion,
-  resolveToolchain,
   resolveToolDigest,
 } from "../../lib/registry-resolve.mjs";
 import { managedRunner } from "../../lib/runner-profile.mjs";
@@ -105,13 +104,14 @@ export function invocation({
 }
 
 async function executable(environment) {
-  const snapshot = loadRegistrySnapshot(environment);
+  const managed = managedRunner(environment.RUNNER_ENVIRONMENT, environment.INPUT_MANAGED);
+  const snapshot = loadRegistrySource(environment, { managed });
   const requested = (
     environment["INPUT_JUST-VERSION"] ??
     environment.NDDEV_CI_JUST_VERSION ??
     ""
   ).trim();
-  if (managedRunner(environment.RUNNER_ENVIRONMENT, environment.INPUT_MANAGED)) {
+  if (managed) {
     const found = findManagedTool("just", {
       environment: commandEnvironment(environment),
       snapshot,
@@ -121,68 +121,19 @@ async function executable(environment) {
     if (found.source === "tool-cache" && environment.GITHUB_PATH) {
       appendFileSync(environment.GITHUB_PATH, `${path.dirname(found.binary)}\n`);
     }
-    if (found.snapshotVersions) {
-      console.log(
-        `Using preinstalled just@${found.version} from tool cache ` +
-        `(registry snapshot declares ${found.snapshotVersions.join(", ")}).`,
-      );
-    }
     return { binary: found.binary, expectedVersion: found.version };
   }
   const target = `${process.platform}-${process.arch}`;
   if (!environment.RUNNER_TEMP)
     throw new ActionError("A runner-owned temporary directory is required.");
 
-  const regDigest = snapshot
-    ? resolveToolDigest(snapshot, "just", { version: requested, target, optional: true })
-    : null;
-
-  let expectedVersion, directory, downloadSpec, memberSpec, cachedValid, onExtracted;
-  if (regDigest) {
-    expectedVersion = regDigest.version;
-    directory = path.join(
-      environment.RUNNER_TEMP,
-      "nddev-ci",
-      "just",
-      `${regDigest.version}-${regDigest.sha256.slice(0, 16)}`,
-      target,
-    );
-    const receipt = path.join(directory, ".binary-sha256");
-    downloadSpec = {
-      repository: regDigest.repository || "casey/just",
-      tag: regDigest.version,
-      name: regDigest.asset,
-      sha256: regDigest.sha256,
-      maxBytes: 64 * 1024 * 1024,
-    };
-    memberSpec = (name) => ({ path: name, maxBytes: 64 * 1024 * 1024 });
-    cachedValid = (binary) => {
-      const cachedSha = existsSync(receipt) ? readFileSync(receipt, "utf8").trim() : "";
-      return existsSync(binary) && /^[0-9a-f]{64}$/.test(cachedSha) && digest(binary) === cachedSha;
-    };
-    onExtracted = (extracted) => writeFileSync(receipt, `${extracted.sha256}\n`, { mode: 0o600 });
-  } else {
-    const configuration = hostedJustPin(environment);
-    const targetVersion = requested || (snapshot ? resolveToolchain(snapshot, "just").version : configuration.version);
-    if (snapshot) resolveToolchain(snapshot, "just", targetVersion);
-    if (targetVersion !== configuration.version) {
-      throw new ActionError(
-        `Hosted just ${targetVersion} has no verified asset digest in this release; supply tool-assets or use a managed runner.`,
-      );
-    }
-    const asset = configuration.targets[target];
-    if (!asset)
-      throw new ActionError("This runner architecture has no admitted task runner asset.");
-    expectedVersion = targetVersion;
-    directory = path.join(environment.RUNNER_TEMP, "nddev-ci", "just", targetVersion, target);
-    downloadSpec = { ...asset, repository: configuration.repository, tag: targetVersion };
-    memberSpec = (name) => ({ path: name, size: asset.binary_size, sha256: asset.binary_sha256 });
-    cachedValid = (binary) => existsSync(binary) && digest(binary) === asset.binary_sha256;
-    onExtracted = () => {};
-  }
-
+  const pin = resolveToolDigest(snapshot, "just", { version: requested, target });
+  const directory = path.join(environment.RUNNER_TEMP, "nddev-ci", "just", `${pin.version}-${pin.sha256.slice(0, 16)}`, target);
+  const receipt = path.join(directory, ".binary-sha256");
+  const downloadSpec = { ...githubReleaseAsset(pin, pin.version), maxBytes: 64 * 1024 * 1024 };
   const binary = path.join(directory, process.platform === "win32" ? "just.exe" : "just");
-  if (!cachedValid(binary)) {
+  const cachedSha = pin.binary_sha256 ?? (existsSync(receipt) ? readFileSync(receipt, "utf8").trim() : "");
+  if (!existsSync(binary) || !/^[0-9a-f]{64}$/.test(cachedSha) || digest(binary) !== cachedSha) {
     mkdirSync(directory, { recursive: true });
     const temporary = mkdtempSync(path.join(directory, "download-"));
     try {
@@ -196,21 +147,21 @@ async function executable(environment) {
       const source = path.join(temporary, path.basename(binary));
       const extracted = await extract(
         archive,
-        memberSpec(path.basename(binary)),
+        { path: path.basename(binary), sha256: pin.binary_sha256, size: pin.binary_size, maxBytes: 64 * 1024 * 1024 },
         source,
         commandEnvironment(environment),
       );
       chmodSync(source, 0o755);
       if (existsSync(binary)) rmSync(binary);
       renameSync(source, binary);
-      onExtracted(extracted);
+      if (!pin.binary_sha256) writeFileSync(receipt, `${extracted.sha256}\n`, { mode: 0o600 });
     } finally {
       rmSync(temporary, { recursive: true, force: true });
     }
   }
   if (environment.GITHUB_PATH)
     appendFileSync(environment.GITHUB_PATH, `${directory}\n`);
-  return { binary, expectedVersion };
+  return { binary, expectedVersion: pin.version };
 }
 
 function commandEnvironment(environment) {

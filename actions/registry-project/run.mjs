@@ -100,17 +100,20 @@ export function reportResult(stdout, status, base, block) {
   if (report?.read_complete !== true ||
       !Array.isArray(report.missing) || !Array.isArray(report.outside_lines) ||
       (base && (!Array.isArray(report.new) || report.base !== base || (status === 3) !== Boolean(report.new.length))) ||
+      (report.previous !== undefined && !Array.isArray(report.previous)) ||
       (!base && status !== 0))
     throw new Error("The registry project scan produced an incomplete or inconsistent verdict.");
   if (status === 3)
     for (const finding of report.new) printFinding(finding, block ? "error" : "notice");
+  for (const finding of report.previous ?? []) printFinding(finding, "notice");
   console.log(JSON.stringify({
     checked: report.checked,
     missing: report.missing,
     outside_lines: report.outside_lines,
     new: report.new,
+    previous: report.previous,
   }));
-  return status === 3 && block ? 1 : 0;
+  return status === 3 && block ? 3 : 0;
 }
 
 export async function main(environment = process.env) {

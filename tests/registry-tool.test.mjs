@@ -180,7 +180,7 @@ test("managed merge-stops, security-tools and dependency-scan resolve tools from
   }
 });
 
-test("managed tools fall back strictly within RUNNER_TOOL_CACHE when runner SDK and snapshot generations differ", {
+test("managed bare tools require the latest line from a verified runner SDK", {
   skip: process.platform !== "linux",
 }, async () => {
   const root = mkdtempSync(path.join(tmpdir(), "reg-tool-drift-"));
@@ -190,7 +190,7 @@ test("managed tools fall back strictly within RUNNER_TOOL_CACHE when runner SDK 
     const temp = path.join(root, "temp");
     mkdirSync(temp, { recursive: true });
 
-    const aheadBins = installManagedSuite(aheadCache, {
+    installManagedSuite(aheadCache, {
       zizmor: ["1.33.1", "zizmor 1.33.1"],
       trivy: ["0.78.0", "Version: 0.78.0"],
       "osv-scanner": ["2.9.0", "osv-scanner version: 2.9.0"],
@@ -208,28 +208,19 @@ test("managed tools fall back strictly within RUNNER_TOOL_CACHE when runner SDK 
       PATH: path.join(root, "empty"),
     };
 
-    // Runner SDK ahead of the caller's locked snapshot (1.33.1 vs 1.33.0, 0.78.0 vs 0.77.0, 2.9.0 vs 2.8.0).
     const aheadEnv = { ...baseEnv, RUNNER_TOOL_CACHE: aheadCache };
-    const aheadMerge = prepareMergeStopTools({ ...aheadEnv, NEW_CLONES: "true" });
-    assert.equal(aheadMerge.versions.zizmor, "1.33.1");
-
-    const ghEnv = path.join(root, "sec-drift-env");
-    const aheadSec = prepareSecurityTools({ ...aheadEnv, GITHUB_ENV: ghEnv });
-    assert.equal(aheadSec.versions.trivy, "0.78.0");
-    assert.match(readFileSync(ghEnv, "utf8"), /^TRIVY_VERSION=0\.78\.0$/m);
-
-    const aheadDep = await prepareScanner(path.join(root, "dep-ahead"), aheadEnv);
-    assert.equal(realpathSync(aheadDep), realpathSync(aheadBins["osv-scanner"]));
-
-    // Runner SDK on a previous generation behind the caller's snapshot (1.32.0 vs 1.33.0).
-    const behindMerge = prepareMergeStopTools({ ...baseEnv, RUNNER_TOOL_CACHE: behindCache, NEW_CLONES: "true" });
-    assert.equal(behindMerge.versions.zizmor, "1.32.0");
+    assert.throws(() => prepareMergeStopTools({ ...aheadEnv, NEW_CLONES: "true" }),
+      /does not provide a verified zizmor matching 1\.33\.0/);
+    assert.throws(() => prepareSecurityTools(aheadEnv), /does not provide a verified/);
+    await assert.rejects(() => prepareScanner(path.join(root, "dep-ahead"), aheadEnv),
+      /does not provide a verified osv-scanner/);
+    assert.throws(() => prepareMergeStopTools({ ...baseEnv, RUNNER_TOOL_CACHE: behindCache, NEW_CLONES: "true" }),
+      /does not provide a verified zizmor matching 1\.33\.0/);
 
     // Exact snapshot match still wins when both versions exist in RUNNER_TOOL_CACHE.
     installToolStub(aheadCache, "zizmor", "1.33.0", "zizmor 1.33.0");
     const exactMatch = findManagedTool("zizmor", { environment: aheadEnv, snapshot });
     assert.equal(exactMatch.version, "1.33.0");
-    assert.equal(exactMatch.snapshotVersions, undefined);
 
     // Explicit requestedVersion still fails closed when absent from RUNNER_TOOL_CACHE.
     assert.throws(() => findManagedTool("zizmor", {
@@ -245,7 +236,7 @@ test("managed tools fall back strictly within RUNNER_TOOL_CACHE when runner SDK 
       snapshot,
     }), /does not declare tool undeclared-tool/);
 
-    // Spoofed cache folder banner still fails closed during fallback.
+    // Spoofed cache folder banner still fails closed when selecting a version.
     const badCache = path.join(root, "cache-bad");
     installToolStub(badCache, "zizmor", "1.33.1", "zizmor 1.32.0");
     assert.throws(() => findManagedTool("zizmor", {

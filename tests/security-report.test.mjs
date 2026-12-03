@@ -4,20 +4,20 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { hostedSecurityToolPins } from "../lib/hosted-compat-pins.mjs";
+import { loadRegistrySource, resolveTool } from "../lib/registry-resolve.mjs";
 
 const workflow = readFileSync(new URL("../.github/workflows/security.yml", import.meta.url), "utf8");
 const script = workflow.split("      - name: Report\n")[1].split("        run: |\n")[1]
   .split("      - name:")[0].split("\n").map((line) => line.replace(/^          /, "")).join("\n");
 
-const hostedPins = hostedSecurityToolPins({ RUNNER_ENVIRONMENT: "github-hosted" });
+const source = loadRegistrySource({RUNNER_ENVIRONMENT: "github-hosted"});
 const scannerVersions = {
-  TRUFFLEHOG_VERSION: hostedPins.trufflehog.version,
-  KINGFISHER_VERSION: hostedPins.kingfisher.version,
-  OSV_SCANNER_VERSION: hostedPins["osv-scanner"].version,
-  SYFT_VERSION: hostedPins.syft.version,
-  GRYPE_VERSION: hostedPins.grype.version,
-  TRIVY_VERSION: hostedPins.trivy.version,
+  TRUFFLEHOG_VERSION: resolveTool(source, "trufflehog").version,
+  KINGFISHER_VERSION: resolveTool(source, "kingfisher").version,
+  OSV_SCANNER_VERSION: resolveTool(source, "osv-scanner").version,
+  SYFT_VERSION: resolveTool(source, "syft").version,
+  GRYPE_VERSION: resolveTool(source, "grype").version,
+  TRIVY_VERSION: resolveTool(source, "trivy").version,
 };
 
 function report(files = {}, extraEnv = {}) {

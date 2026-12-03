@@ -8,6 +8,10 @@ import { prepareFrontend } from "../actions/recipe/run.mjs";
 import {
   checkToolchain,
   loadRegistrySnapshot,
+  resolveAction,
+  resolveImage,
+  resolveTool,
+  resolveToolDigest,
   resolveToolchain,
 } from "../lib/registry-resolve.mjs";
 
@@ -214,16 +218,11 @@ test("managed just frontend selects the snapshot version from RUNNER_TOOL_CACHE 
     assert.equal(readFileSync(out, "utf8").trim(), "just-version=1.60.0");
     assert.equal(readFileSync(ghPath, "utf8").trim(), path.dirname(v60Real));
 
-    // Without a snapshot, a managed runner still works with its highest verified tool-cache just.
-    const outNoSnap = path.join(root, "out-nosnap");
-    const chosenNoSnap = await prepareFrontend({
+    await assert.rejects(() => prepareFrontend({
       RUNNER_ENVIRONMENT: "self-hosted",
       RUNNER_TOOL_CACHE: cache,
       PATH: path.join(root, "empty"),
-      GITHUB_OUTPUT: outNoSnap,
-    });
-    assert.equal(chosenNoSnap, v60Real);
-    assert.equal(readFileSync(outNoSnap, "utf8").trim(), "just-version=1.60.0");
+    }), /requires NDDEV_CI_REGISTRY_SNAPSHOT/);
 
     // Requesting a version outside the snapshot fails cleanly.
     await assert.rejects(() => prepareFrontend({
@@ -234,26 +233,17 @@ test("managed just frontend selects the snapshot version from RUNNER_TOOL_CACHE 
       PATH: path.dirname(v59),
     }), /outside the snapshot/);
 
-    // When the runner tool cache only has a different verified generation of just, bare lookup
-    // uses the tool-cache binary while explicit just-version and outside-PATH binaries still fail.
     const driftCache = path.join(root, "drift-cache");
     const driftDir = path.join(driftCache, "just", "1.61.0", process.arch);
     mkdirSync(driftDir, { recursive: true });
-    const driftJust = path.join(driftDir, "just");
-    writeFileSync(driftJust, "#!/bin/sh\nprintf 'just 1.61.0\\n'\n", { mode: 0o755 });
-    const driftOut = path.join(root, "out-drift");
-    const driftPath = path.join(root, "gh-path-drift");
-    const chosenDrift = await prepareFrontend({
+    writeFileSync(path.join(driftDir, "just"), "#!/bin/sh\nprintf 'just 1.61.0\n'\n", { mode: 0o755 });
+
+    await assert.rejects(() => prepareFrontend({
       RUNNER_ENVIRONMENT: "self-hosted",
       RUNNER_TOOL_CACHE: driftCache,
       NDDEV_CI_REGISTRY_SNAPSHOT: snap,
       PATH: path.join(root, "empty"),
-      GITHUB_OUTPUT: driftOut,
-      GITHUB_PATH: driftPath,
-    });
-    assert.equal(chosenDrift, realpathSync(driftJust));
-    assert.equal(readFileSync(driftOut, "utf8").trim(), "just-version=1.61.0");
-    assert.equal(readFileSync(driftPath, "utf8").trim(), path.dirname(realpathSync(driftJust)));
+    }), /does not provide a verified just matching 1\.60\.0/);
 
     await assert.rejects(() => prepareFrontend({
       RUNNER_ENVIRONMENT: "self-hosted",
@@ -272,4 +262,39 @@ test("managed just frontend selects the snapshot version from RUNNER_TOOL_CACHE 
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("the previous line resolves by exact version with one notice per technology", (t) => {
+  const log = t.mock.method(console, "log", () => {});
+  const lines = [
+    {version: "3.0.0", role: "latest", commit: "c".repeat(40)},
+    {version: "2.0.0", role: "previous", commit: "b".repeat(40)},
+    {version: "1.5.0", role: "compat", commit: "a".repeat(40)},
+  ];
+  const snapshot = {technologies: {
+    "fixture-sdk": {kind: "toolchain", lines},
+    "fixture-tool": {kind: "tool", lines, digests: {
+      "2.0.0": {"linux-x64": {asset: "tool.tar.gz", sha256: "7".repeat(64)}},
+    }},
+    "fixture-image": {kind: "image", lines},
+    "example/action": {kind: "action", lines},
+  }};
+  for (const [name, resolve] of [
+    ["fixture-sdk", resolveToolchain], ["fixture-tool", resolveTool],
+    ["fixture-image", resolveImage], ["example/action", resolveAction],
+  ]) {
+    assert.equal(resolve(snapshot, name).version, "3.0.0");
+    assert.equal(resolve(snapshot, name, "1.5.0").version, "1.5.0");
+    assert.equal(resolve(snapshot, name, "2.0.0").version, "2.0.0");
+    assert.equal(resolve(snapshot, name, "2.0.0").version, "2.0.0");
+    assert.throws(() => resolve(snapshot, name, "1.0.0"), /outside the snapshot/);
+  }
+  assert.equal(resolveAction(snapshot, "example/action", "b".repeat(40)).version, "2.0.0");
+  assert.equal(resolveToolDigest(snapshot, "fixture-tool", {version: "2.0.0", target: "linux-x64"}).sha256,
+    "7".repeat(64));
+  assert.deepEqual(log.mock.calls.map(({arguments: [message]}) => message),
+    ["fixture-sdk", "fixture-tool", "fixture-image", "example/action"].map((name) =>
+      `::notice::Technology ${name}@2.0.0 is on the previous accepted line (current is 3.0.0).`));
+  snapshot.technologies["fixture-sdk"].lines = [...lines, {version: "1.0.0", role: "previous"}];
+  assert.throws(() => resolveToolchain(snapshot, "fixture-sdk"), /at most one distinct previous line/);
 });
