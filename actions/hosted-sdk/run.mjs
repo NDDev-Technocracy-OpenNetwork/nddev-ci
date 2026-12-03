@@ -45,7 +45,7 @@ function resolveToolsList(rawTools, snapshot) {
       throw new ActionError("Tools must be comma-separated names or name@exact-version entries, each name once.");
     }
     seen.add(name);
-    const resolvedVersion = resolveTool(snapshot, name, version).version;
+    const resolvedVersion = snapshot || !version ? resolveTool(snapshot, name, version).version : version;
     if (!exactSemverPattern.test(resolvedVersion)) {
       throw new ActionError(`Resolved tool ${name} version ${resolvedVersion} is not an exact stable version.`);
     }
@@ -56,13 +56,17 @@ function resolveToolsList(rawTools, snapshot) {
 
 export function resolveSelectionEnvironment(environment, { notice = !environment.SDK_SELECTION } = {}) {
   const managed = managedRunner(environment.SDK_RUNNER_ENVIRONMENT, environment.SDK_MANAGED);
-  const snapshot = { ...loadRegistrySource(environment, { managed }), notice };
+  const source = loadRegistrySource(environment, { managed });
+  const snapshot = source && { ...source, notice };
   const resolvedEnv = { ...environment };
   const selected = {};
 
   const requestedToolchains = (environment.SDK_TOOLCHAINS ?? "").trim();
   const requestedAndroidFromToolchains = [];
   if (requestedToolchains !== "") {
+    if (!snapshot) {
+      throw new ActionError("Selecting toolchains by registry name requires NDDEV_CI_REGISTRY_SNAPSHOT.");
+    }
     const seen = new Set();
     for (const item of requestedToolchains.split(",")) {
       const itemName = item.trim();
@@ -100,7 +104,7 @@ export function resolveSelectionEnvironment(environment, { notice = !environment
     const exact = name === "java" ? exactJavaPattern : exactSemverPattern;
     if (!exact.test(version))
       throw new ActionError(`The ${name} selection must be an exact stable version.`);
-    resolveToolchain(snapshot, name, version);
+    if (snapshot) resolveToolchain(snapshot, name, version);
     selected[name] = version;
   }
 
@@ -496,7 +500,8 @@ function mergeSelection(environment) {
 }
 
 export async function installOsvScanner(environment = process.env) {
-  const snapshot = { ...loadRegistrySource(environment, { managed: false }), notice: false };
+  const source = loadRegistrySource(environment);
+  const snapshot = source && { ...source, notice: false };
   const pin = resolveToolDigest(snapshot, "osv-scanner", { version: environment.SDK_OSV_SCANNER_VERSION });
   if (!environment.RUNNER_TEMP || !path.isAbsolute(environment.RUNNER_TEMP) || !environment.GITHUB_PATH)
     throw new ActionError("Preparing OSV Scanner requires RUNNER_TEMP and GITHUB_PATH.");

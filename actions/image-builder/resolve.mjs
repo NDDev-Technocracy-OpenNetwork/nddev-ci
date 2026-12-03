@@ -36,6 +36,7 @@ export function resolveHostedImageBuilder(environment = process.env) {
 
 export function verifyManagedBuildx(environment = process.env) {
   const snapshot = loadRegistrySource(environment, { managed: true });
+  if (!snapshot) return { checked: false };
   const result = spawnSync("docker", ["buildx", "version"], {
     env: environment,
     encoding: "utf8",
