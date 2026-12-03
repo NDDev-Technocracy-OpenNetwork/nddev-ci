@@ -310,6 +310,7 @@ test("the release entrypoint publishes qualified files and checksums after trans
     else if (route.endsWith("/artifacts?per_page=100")) json(artifacts(artifact({size_in_bytes: bytes.length, digest: `sha256:${digest(bytes)}`})));
     else if (route.endsWith("/artifacts/9/zip")) res.end(bytes);
     else if (route.endsWith("/matching-refs/tags/v")) json(tags);
+    else if (route.endsWith("/immutable-releases")) json({enabled: true});
     else if (route.endsWith("/git/ref/tags/v1.0.1")) json(tags[1] ?? {}, tags[1] ? 200 : 404);
     else if (route.endsWith("/git/refs")) {
       assert.deepEqual(JSON.parse(body), {ref: "refs/tags/v1.0.1", sha: where.sha});
@@ -326,7 +327,9 @@ test("the release entrypoint publishes qualified files and checksums after trans
       uploads.set(name, body); const asset = {name, size: body.length, digest: `sha256:${digest(body)}`};
       release.assets.push(asset); json(asset);
     } else if (route.endsWith("/releases/11") && req.method === "PATCH") {
-      Object.assign(release, JSON.parse(body), {published_at: new Date(Date.now() - 1000).toISOString().replace(/\.\d{3}Z$/, "Z")}); json(release);
+      Object.assign(release, JSON.parse(body), {immutable: true, published_at: new Date(Date.now() - 1000).toISOString().replace(/\.\d{3}Z$/, "Z")}); json(release);
+    } else if (route.endsWith("/releases/11") && req.method === "GET") {
+      json(release);
     } else { res.writeHead(404); res.end(); }
   });
   try {
@@ -449,6 +452,7 @@ test("product promotion and publication refuse false checked metadata before any
       else if (route.endsWith("/artifacts?per_page=100")) json(artifacts(artifact({size_in_bytes: bytes.length, digest: `sha256:${digest(bytes)}`})));
       else if (route.endsWith("/artifacts/9/zip")) res.end(bytes);
       else if (route.endsWith("/matching-refs/tags/v")) json(tags);
+      else if (route.endsWith("/immutable-releases")) json({enabled: true});
       else if (route.endsWith(`/git/ref/tags/v${version}`)) {const known = tags.find((tag) => tag.ref === `refs/tags/v${version}`);json(known ?? {}, known ? 200 : 404);}
       else if (route.endsWith("/git/refs")) {tags.push({ref: `refs/tags/v${version}`, object: {type: "commit", sha: where.sha}});json(tags.at(-1));}
       else if (route.endsWith(`/releases/tags/v${version}`)) json(release ?? {}, release ? 200 : 404);
@@ -459,7 +463,8 @@ test("product promotion and publication refuse false checked metadata before any
         assert.equal(release.tag_name, "v2.6.0");json(release);
       } else if (route.startsWith("/upload?")) {
         const asset = {name: new URL(route, api.url).searchParams.get("name"), size: body.length, digest: `sha256:${digest(body)}`};release.assets.push(asset);json(asset);
-      } else if (route.endsWith("/releases/11") && req.method === "PATCH") {Object.assign(release, JSON.parse(body));json(release);}
+      } else if (route.endsWith("/releases/11") && req.method === "PATCH") {Object.assign(release, JSON.parse(body), {immutable: true});json(release);}
+      else if (route.endsWith("/releases/11") && req.method === "GET") json(release);
       else {res.writeHead(404);res.end();}
     });
     try {

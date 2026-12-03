@@ -677,6 +677,7 @@ test("private promote, checked-artifacts, release and oci-artifact actions use G
       });
     }
     if (pathname.endsWith("/matching-refs/tags/v")) return send(200, tags);
+    if (pathname.endsWith("/immutable-releases")) return send(200, { enabled: true });
     if (pathname.endsWith("/git/ref/tags/v2.1.0")) return send(404, {});
     if (pathname.endsWith("/git/refs")) {
       const created = { ref: "refs/tags/v2.1.0", object: { type: "commit", sha: where.sha } };
@@ -703,9 +704,10 @@ test("private promote, checked-artifacts, release and oci-artifact actions use G
       return send(201, uploaded);
     }
     if (pathname.endsWith("/releases/9") && req.method === "PATCH") {
-      Object.assign(release, JSON.parse(payload));
+      Object.assign(release, JSON.parse(payload), { immutable: true });
       return send(200, release);
     }
+    if (pathname.endsWith("/releases/9") && req.method === "GET") return send(200, release);
     res.writeHead(404);
     res.end();
   });

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { main as runRelease } from "../actions/release/run.mjs";
@@ -159,7 +159,11 @@ test("release action publishes immutable pre-releases, stable releases and recon
     path: ".github/workflows/ci.yml", status: "completed", conclusion: "success", run_started_at: started,
     repository: {full_name: "owner/project"}, head_repository: {full_name: "owner/project"},
   };
-  async function exercise({stage, tags = [], existingRelease = null, prereleaseFile = ".github/prerelease"}) {
+  async function exercise({
+    stage, tags = [], existingRelease = null, prereleaseFile = ".github/prerelease",
+    settings = {enabled: true}, settingsStatus = 200, settingsToken = "settings-fixture",
+    publishedImmutable = true, failure,
+  }) {
     const calls = [];
     let createdRelease = existingRelease;
     const server = createServer((req, res) => {
@@ -175,6 +179,11 @@ test("release action publishes immutable pre-releases, stable releases and recon
           return res.end(JSON.stringify(content(".github/prerelease", stage)));
         }
         if (req.url === "/repos/owner/project/git/matching-refs/tags/v") return res.end(JSON.stringify(tags));
+        if (req.url === "/repos/owner/project/immutable-releases") {
+          assert.equal(req.headers.authorization, `Bearer ${settingsToken || "fixture"}`);
+          return res.writeHead(settingsStatus).end(JSON.stringify(settings));
+        }
+        assert.equal(req.headers.authorization, "Bearer fixture");
         if (req.url.startsWith("/repos/owner/project/git/ref/tags/")) {
           const found = tags.find((item) => item.ref === `refs/tags/${decodeURIComponent(req.url.split("/").at(-1))}`);
           return found ? res.end(JSON.stringify(found)) : res.writeHead(404).end();
@@ -192,9 +201,11 @@ test("release action publishes immutable pre-releases, stable releases and recon
           return res.writeHead(201).end(JSON.stringify(createdRelease));
         }
         if (req.method === "PATCH" && req.url === "/repos/owner/project/releases/77") {
-          createdRelease = {...createdRelease, ...body};
-          return res.end(JSON.stringify(createdRelease));
+          createdRelease = {...createdRelease, ...body, immutable: publishedImmutable};
+          return res.end(JSON.stringify({...createdRelease, immutable: false}));
         }
+        if (req.method === "GET" && req.url === "/repos/owner/project/releases/77")
+          return res.end(JSON.stringify(createdRelease));
         res.writeHead(404).end();
       });
     }).listen(0, "127.0.0.1");
@@ -211,7 +222,14 @@ test("release action publishes immutable pre-releases, stable releases and recon
       GITHUB_REPOSITORY: "owner/project", GITHUB_SHA: sha, GITHUB_REF: "refs/heads/main",
       GITHUB_API_URL: url, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary,
       "INPUT_GITHUB-TOKEN": "fixture", "INPUT_WAIT-MINUTES": "0", "INPUT_PRERELEASE-FILE": prereleaseFile,
+      "INPUT_IMMUTABLE-SETTINGS-TOKEN": settingsToken,
     };
+    if (failure) {
+      await assert.rejects(runRelease(env), failure);
+      assert.equal(existsSync(output), false);
+      assert.equal(existsSync(summary), false);
+      return {calls};
+    }
     const result = await runRelease(env);
     return {calls, result, output: readFileSync(output, "utf8")};
   }
@@ -223,6 +241,9 @@ test("release action publishes immutable pre-releases, stable releases and recon
   assert.deepEqual(first.calls.find((c) => c.url.endsWith("/generate-notes")).body, {tag_name: "v2.0.0-alpha.1", target_commitish: sha});
   assert.equal(first.calls.find((c) => c.method === "POST" && c.url.endsWith("/releases")).body.prerelease, true);
   assert.deepEqual(first.calls.find((c) => c.method === "PATCH").body, {draft: false, prerelease: true, make_latest: "false"});
+  assert.ok(first.calls.findIndex(({url}) => url.endsWith("/immutable-releases")) < first.calls.findIndex(({method}) => method !== "GET"));
+  assert.deepEqual(first.calls.slice(-2).map(({method, url}) => [method, url]),
+    [["PATCH", "/repos/owner/project/releases/77"], ["GET", "/repos/owner/project/releases/77"]]);
 
   const second = await exercise({stage: "2.0.0-alpha\n", tags: [tag("2.0.0-alpha.1")]});
   assert.equal(second.result.tag, "v2.0.0-alpha.2");
@@ -238,7 +259,7 @@ test("release action publishes immutable pre-releases, stable releases and recon
   const rerun = await exercise({
     stage: "2.0.0-alpha",
     tags: [tag("2.0.0-alpha.1", sha)],
-    existingRelease: {id: 77, tag_name: "v2.0.0-alpha.1", draft: false, prerelease: true, assets: [], html_url: "https://github.com/owner/project/releases/tag/v2.0.0-alpha.1"},
+    existingRelease: {id: 77, tag_name: "v2.0.0-alpha.1", draft: false, immutable: true, prerelease: true, assets: [], html_url: "https://github.com/owner/project/releases/tag/v2.0.0-alpha.1"},
   });
   assert.equal(rerun.result.tag, "v2.0.0-alpha.1");
   assert.equal(rerun.calls.some((c) => c.method === "POST" || c.method === "PATCH"), false);
@@ -246,6 +267,29 @@ test("release action publishes immutable pre-releases, stable releases and recon
   await assert.rejects(exercise({
     stage: "2.0.0-alpha",
     tags: [tag("2.0.0-alpha.1", sha)],
-    existingRelease: {id: 77, tag_name: "v2.0.0-alpha.1", draft: false, prerelease: false, assets: [], html_url: "https://github.com/owner/project/releases/tag/v2.0.0-alpha.1"},
+    existingRelease: {id: 77, tag_name: "v2.0.0-alpha.1", draft: false, immutable: true, prerelease: false, assets: [], html_url: "https://github.com/owner/project/releases/tag/v2.0.0-alpha.1"},
   }), /disagrees on prerelease/);
+
+  for (const settingsToken of ["settings-fixture", ""]) {
+    for (const settingsStatus of [200, 404]) {
+      const disabled = await exercise({stage: null, settings: {enabled: false}, settingsStatus, settingsToken,
+        failure: /Enable immutable releases/});
+      assert.ok(disabled.calls.some(({url}) => url.endsWith("/immutable-releases")));
+      assert.ok(disabled.calls.every(({method}) => method === "GET"));
+    }
+  }
+  const denied = await exercise({stage: null, settingsStatus: 403, failure: /Could not check immutable release settings \(HTTP 403\)/});
+  assert.ok(denied.calls.every(({method}) => method === "GET"));
+
+  const log = t.mock.method(console, "log", () => {});
+  const defaultToken = {stage: null, settingsToken: "", settingsStatus: 403};
+  const immutable = await exercise(defaultToken);
+  assert.equal(immutable.result.state, "published");
+  const notices = () => log.mock.calls.filter(({arguments: [message]}) => message.startsWith("::notice::"));
+  assert.equal(notices().length, 1);
+  assert.match(notices()[0].arguments[0], /workflow token lacks Administration read/);
+  const mutable = await exercise({...defaultToken, publishedImmutable: false, failure: /release v0\.1\.0 is not immutable/});
+  assert.deepEqual(mutable.calls.slice(-2).map(({method, url}) => [method, url]),
+    [["PATCH", "/repos/owner/project/releases/77"], ["GET", "/repos/owner/project/releases/77"]]);
+  assert.equal(notices().length, 2);
 });
