@@ -745,7 +745,12 @@ metadata and bytes follow the same policy. An interrupted download is discarded 
 attempt. Draft release asset uploads also retry transient 500, 502, 503 or 504 responses and
 transport errors up to three attempts after re-reading the draft release and deleting any partial
 starter asset, accepting the asset directly if it already landed with the expected size and digest.
-A permanent error fails at once, and a request that still fails names its last transport cause.
+OCI artifact pushes use the same three-attempt policy for token exchange, existence checks, blob
+uploads, and manifest publication. Responses with `Retry-After` or an exhausted rate limit stop
+the push. After an interrupted blob upload, the next attempt checks the digest and opens a fresh
+upload session only if the blob is missing. Manifest retries send the same bytes, then verify the
+published tag. A permanent error fails at once, and exhausted retries report the last transport
+cause or HTTP status.
 Other writes are never repeated: the fast-forward push runs separately, and a rerun of publication
 reconciles the tag, draft and files it already made.
 

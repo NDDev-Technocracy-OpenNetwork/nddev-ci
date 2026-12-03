@@ -67,6 +67,8 @@ async function startOciRegistry({
   redirectStorage = true,
   mutateAfterPut,
   manifestReadFailures = [],
+  onPushRequest,
+  afterBlobCommit,
   corruptBlob = false,
   maxPatchBytes = 4 * 1024 * 1024,
   badRange = false,
@@ -92,6 +94,7 @@ async function startOciRegistry({
   const registry = await startHttp(async (req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
     if (url.pathname === "/token") {
+      if (onPushRequest?.("token", req, res)) return;
       const scope = url.searchParams.get("scope") ?? "";
       if (failAuth && scope.includes(failAuth)) { res.writeHead(403); res.end(); return; }
       assert.match(req.headers.authorization ?? "", /^Basic /);
@@ -107,6 +110,7 @@ async function startOciRegistry({
     const [, pkg, kind, rest] = match;
 
     if (kind === "blobs" && rest === "uploads/" && req.method === "POST") {
+      if (onPushRequest?.("blob session", req, res)) return;
       const id = `u${++uploadCounter}`;
       uploads.set(id, []);
       res.writeHead(202, { Location: `/v2/${pkg}/blobs/uploads/${id}` });
@@ -124,6 +128,7 @@ async function startOciRegistry({
       if (req.method === "PATCH") {
         const offset = chunks.reduce((sum, c) => sum + c.length, 0);
         const contentRange = req.headers["content-range"] ?? "";
+        if (onPushRequest?.("blob chunk", req, res, { id, contentRange })) return;
         const rangeMatch = /^(0|[1-9]\d*)-(0|[1-9]\d*)$/.exec(contentRange);
         const rangeOk = rangeMatch && Number(rangeMatch[1]) === offset && Number(rangeMatch[2]) === offset + body.length - 1;
         if (body.length > maxPatchBytes || !rangeOk) {
@@ -144,12 +149,15 @@ async function startOciRegistry({
         return;
       }
       if (req.method === "PUT") {
-        if (body.length) chunks.push(body);
         const digest = url.searchParams.get("digest");
+        const stage = body.length ? "blob put" : "blob commit";
+        if (onPushRequest?.(stage, req, res, { id, digest })) return;
+        if (body.length) chunks.push(body);
         const full = Buffer.concat(chunks);
         if (sha(full) !== digest) { res.writeHead(400); res.end(); return; }
         blobs.set(digest, full);
         uploads.delete(id);
+        if (afterBlobCommit?.(req, res, digest)) return;
         res.writeHead(201, { "Docker-Content-Digest": digest });
         res.end();
         return;
@@ -160,6 +168,7 @@ async function startOciRegistry({
       const digest = decodeURIComponent(rest);
       const data = blobs.get(digest);
       if (req.method === "HEAD") {
+        if (onPushRequest?.("blob head", req, res, { digest })) return;
         if (data) headBlobHits.push(digest);
         res.writeHead(data ? 200 : 404);
         res.end();
@@ -182,6 +191,7 @@ async function startOciRegistry({
       const ref = decodeURIComponent(rest);
       const key = `${pkg}:${ref}`;
       if (req.method === "HEAD") {
+        if (onPushRequest?.("manifest head", req, res)) return;
         const entry = manifests.get(key);
         res.writeHead(entry ? 200 : 404, entry ? { "Docker-Content-Digest": entry.digest } : {});
         res.end();
@@ -191,6 +201,7 @@ async function startOciRegistry({
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
         const body = Buffer.concat(chunks);
+        if (onPushRequest?.("manifest put", req, res, { body })) return;
         const digest = sha(body);
         if (mutateAfterPut) {
           const replaced = mutateAfterPut(body);
@@ -481,10 +492,243 @@ test("OCI chunked upload stays within GHCR's 4 MiB PATCH limit by default and re
   }
 });
 
-test("OCI publication retries transient verification failures and refuses changed manifests immediately", async (t) => {
-  const work = mkdtempSync(path.join(tmpdir(), "oci-verify-"));
+const pushFixture = (work, registryUrl, options = {}) => pushOciArtifact({
+  repository: where.repository, sha: where.sha, branch: where.branch, runId: 1, runAttempt: 1,
+  name: "build", pathsText: "item.txt", cwd: work, allowedRoots: [work],
+  token: "fixture-token", registryUrl, ...options,
+});
+
+function pushWorkspace(t, payload = "hello") {
+  const work = mkdtempSync(path.join(tmpdir(), "oci-push-"));
   t.after(() => rmSync(work, { recursive: true, force: true }));
-  writeFileSync(path.join(work, "item.txt"), "hello");
+  writeFileSync(path.join(work, "item.txt"), payload);
+  return work;
+}
+
+function failPushRequest(req, res, failure) {
+  if (failure === "disconnect") req.socket.destroy();
+  else {
+    res.writeHead(failure.status, failure.headers);
+    res.end();
+  }
+  return true;
+}
+
+test("OCI push retries transient errors at each registry step", async (t) => {
+  const payload = "hello, registry";
+  const work = pushWorkspace(t, payload);
+  const digest = sha(payload);
+
+  for (const target of ["token", "manifest head", "blob head", "blob session", "blob put", "blob chunk", "blob commit", "manifest put"]) {
+    for (const failure of ["disconnect", { status: 503 }]) {
+      await t.test(target + " after " + (failure.status ?? failure), async (subtest) => {
+        const chunked = target === "blob chunk" || target === "blob commit";
+        const matching = [];
+        const blobRequests = [];
+        const reg = await startOciRegistry({
+          onPushRequest(stage, req, res, details) {
+            if (stage === "blob head" && details.digest === digest) blobRequests.push(["head"]);
+            if (stage === "blob chunk") blobRequests.push(["chunk", details.id, details.contentRange]);
+            if ((stage === "blob put" || stage === "blob commit") && details.digest === digest)
+              blobRequests.push([stage, details.id]);
+            if (stage !== target || (details?.digest && details.digest !== digest) ||
+                (stage === "blob chunk" && details.contentRange !== "4-7")) return;
+            matching.push(details);
+            if (matching.length === 1) return failPushRequest(req, res, failure);
+          },
+        });
+        subtest.after(reg.close);
+        const pushed = await pushFixture(work, reg.url, chunked ? { chunkBytes: 4 } : {});
+        assert.deepEqual(reg.blobs.get(digest), Buffer.from(payload));
+        assert.deepEqual(reg.manifestGets, [pushed.tag]);
+        assert.equal(matching.length, target === "blob session" ? 3 : 2);
+
+        if (target === "blob put") {
+          assert.deepEqual(blobRequests, [["head"], ["blob put", "u2"], ["head"], ["blob put", "u3"]]);
+        }
+        if (target === "blob chunk" || target === "blob commit") {
+          assert.notEqual(matching[0].id, matching[1].id);
+          assert.deepEqual(blobRequests.slice(0, 3), [["head"], ["chunk", "u2", "0-3"], ["chunk", "u2", "4-7"]]);
+          assert.deepEqual(blobRequests.slice(-6), [
+            ["head"], ["chunk", "u3", "0-3"], ["chunk", "u3", "4-7"], ["chunk", "u3", "8-11"],
+            ["chunk", "u3", "12-14"], ["blob commit", "u3"],
+          ]);
+        }
+        if (target === "manifest put") {
+          assert.deepEqual(matching[0].body, matching[1].body);
+          assert.equal(sha(matching[0].body), pushed.digest);
+        }
+      });
+    }
+  }
+});
+
+test("OCI push accepts a committed chunked blob after the commit response is lost", async (t) => {
+  const payload = "hello, registry";
+  const work = pushWorkspace(t, payload);
+  const digest = sha(payload);
+  let sessions = 0;
+  let commits = 0;
+  const reg = await startOciRegistry({
+    onPushRequest(stage) {
+      if (stage === "blob session") sessions++;
+    },
+    afterBlobCommit(req, res, committedDigest) {
+      if (committedDigest !== digest) return;
+      commits++;
+      return failPushRequest(req, res, "disconnect");
+    },
+  });
+  t.after(reg.close);
+  await pushFixture(work, reg.url, { chunkBytes: 4 });
+  assert.deepEqual(reg.headBlobHits, [digest]);
+  assert.equal(sessions, 2);
+  assert.equal(commits, 1);
+});
+
+test("OCI push retries an interrupted token response body", async (t) => {
+  const work = pushWorkspace(t);
+  let tokenRequests = 0;
+  const reg = await startOciRegistry({
+    onPushRequest(stage, req, res) {
+      if (stage !== "token" || ++tokenRequests !== 1) return;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.write('{"token":', () => req.socket.destroy());
+      return true;
+    },
+  });
+  t.after(reg.close);
+  await pushFixture(work, reg.url);
+  assert.equal(tokenRequests, 2);
+});
+
+test("OCI push fails without retry on permanent or rate-limited responses", async (t) => {
+  const work = pushWorkspace(t);
+  for (const stage of ["token", "manifest head", "blob head", "blob session", "manifest put"]) {
+    for (const [name, status, headers, message] of [
+      ["403", 403, {}, /GHCR refused .*access/],
+      ["503 with Retry-After", 503, { "Retry-After": "60" }, /failed with HTTP 503/],
+      ["503 with exhausted rate limit", 503, { "x-ratelimit-remaining": "0" }, /failed with HTTP 503/],
+      ["501", 501, {}, /failed with HTTP 501/],
+      ...(stage === "manifest head" ? [["duplicate tag", 200, {}, /already uploaded/]] : []),
+      ...(stage === "manifest put" ? [
+        ["wrong digest", 201, { "Docker-Content-Digest": sha("wrong") }, /different manifest digest/],
+      ] : []),
+    ]) {
+      await t.test(stage + " with " + name, async (subtest) => {
+        const requests = [];
+        const reg = await startOciRegistry({
+          onPushRequest(step, req, res) {
+            requests.push(step);
+            if (step === stage) return failPushRequest(req, res, { status, headers });
+          },
+        });
+        subtest.after(reg.close);
+        await assert.rejects(pushFixture(work, reg.url), { message });
+        assert.equal(requests.filter((step) => step === stage).length, 1);
+        assert.equal(requests.at(-1), stage);
+        assert.deepEqual(reg.manifestGets, []);
+      });
+    }
+  }
+});
+
+test("OCI blob upload reports the last HTTP status after three sessions", async (t) => {
+  const work = pushWorkspace(t);
+  const statuses = [500, 502, 504];
+  let starts = 0;
+  const reg = await startOciRegistry({
+    onPushRequest(stage, req, res) {
+      if (stage === "blob session") return failPushRequest(req, res, { status: statuses[starts++] });
+    },
+  });
+  t.after(reg.close);
+  await assert.rejects(pushFixture(work, reg.url), {
+    message: "GHCR blob upload session failed with HTTP 504.",
+    upstreamReason: "ghcr-5xx",
+  });
+  assert.equal(starts, statuses.length);
+  assert.deepEqual(reg.manifestGets, []);
+});
+
+test("OCI chunked upload refuses a file that grows before commit", async (t) => {
+  const work = pushWorkspace(t);
+  const file = path.join(work, "item.txt");
+  let sessions = 0;
+  let commits = 0;
+  const reg = await startOciRegistry({
+    onPushRequest(stage, _req, _res, details) {
+      if (stage === "blob session") sessions++;
+      if (stage === "blob chunk" && details.contentRange === "4-4") writeFileSync(file, "helloo");
+      if (stage === "blob commit") commits++;
+    },
+  });
+  t.after(reg.close);
+  await assert.rejects(pushFixture(work, reg.url, { chunkBytes: 4 }), /file changed size/);
+  assert.equal(sessions, 2);
+  assert.equal(commits, 0);
+});
+
+test("OCI push sanitizes connection errors and stops retrying after three attempts", async (t) => {
+  const work = pushWorkspace(t);
+  const secret = "ghs_secret_upload_token";
+  const fetch = globalThis.fetch;
+
+  for (const [code, failures, attempts] of [
+    ["UND_ERR_CONNECT_TIMEOUT", 1, 2],
+    ["UND_ERR_CONNECT_TIMEOUT", 3, 3],
+    ["CERT_HAS_EXPIRED", 3, 1],
+  ]) {
+    await t.test(code + " with " + failures + " injected failures", async (subtest) => {
+      const reg = await startOciRegistry();
+      subtest.after(reg.close);
+      let tokenRequests = 0;
+      subtest.mock.method(globalThis, "fetch", async (url, options) => {
+        if (new URL(url).pathname === "/token" && ++tokenRequests <= failures)
+          throw new TypeError(secret, { cause: Object.assign(new Error(secret), { code }) });
+        return fetch(url, options);
+      });
+      const push = pushFixture(work, reg.url, { token: secret });
+      if (failures === 1) await push;
+      else await assert.rejects(push, (error) => {
+        assert.match(error.message, new RegExp("failed after " + attempts + " attempt[s]? \\(" + code + "\\)"));
+        assert.equal(error.upstreamReason, code === "CERT_HAS_EXPIRED" ? undefined : "ghcr-transport");
+        assert.doesNotMatch(error.message, new RegExp(secret));
+        return true;
+      });
+      assert.equal(tokenRequests, attempts);
+    });
+  }
+});
+
+test("OCI manifest push reports the last transient failure separately from verification", async (t) => {
+  const work = pushWorkspace(t);
+  for (const [failure, cause, reason] of [
+    [{ status: 503 }, "HTTP 503", "ghcr-5xx"],
+    ["disconnect", "UND_ERR_SOCKET", "ghcr-transport"],
+  ]) {
+    await t.test(cause, async (subtest) => {
+      const bodies = [];
+      const reg = await startOciRegistry({
+        onPushRequest(stage, req, res, details) {
+          if (stage !== "manifest put") return;
+          bodies.push(details.body);
+          return failPushRequest(req, res, failure);
+        },
+      });
+      subtest.after(reg.close);
+      await assert.rejects(pushFixture(work, reg.url), {
+        message: "GHCR manifest push failed after 3 attempts (" + cause + ").",
+        upstreamReason: reason,
+      });
+      assert.deepEqual(bodies, Array(3).fill(bodies[0]));
+      assert.deepEqual(reg.manifestGets, []);
+    });
+  }
+});
+
+test("OCI publication retries transient verification failures and refuses changed manifests immediately", async (t) => {
+  const work = pushWorkspace(t);
   const overwriteError = { message: "Artifact build changed concurrently during upload." };
 
   for (const { name, failures, mutateAfterPut, error, attempts } of [
@@ -515,11 +759,7 @@ test("OCI publication retries transient verification failures and refuses change
       const reg = await startOciRegistry({ manifestReadFailures: failures, mutateAfterPut });
       subtest.after(reg.close);
       const tag = artifactTag(1, 1, "build");
-      const push = pushOciArtifact({
-        repository: where.repository, sha: where.sha, branch: where.branch, runId: 1, runAttempt: 1,
-        name: "build", pathsText: "item.txt", cwd: work, allowedRoots: [work],
-        token: "fixture-token", registryUrl: reg.url,
-      });
+      const push = pushFixture(work, reg.url);
       if (error) await assert.rejects(push, error);
       else assert.equal((await push).tag, tag);
       assert.deepEqual(reg.manifestGets, Array(attempts).fill(tag));
@@ -924,13 +1164,22 @@ test("unretried OCI transport failures report sanitized error codes without leak
   mkdirSync(work, { recursive: true });
   writeFileSync(path.join(work, "item.txt"), "payload");
   const secretToken = "ghs_secret_upload_token";
+  let blobHeads = 0;
+  let uploadStarts = 0;
   const dropper = await startHttp((req, res) => {
     if (req.url.startsWith("/token")) {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ token: "bearer-drop" }));
       return;
     }
-    if (req.method === "HEAD") { res.writeHead(404); res.end(); return; }
+    if (req.method === "HEAD") {
+      if (req.url.includes("/blobs/")) blobHeads++;
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    assert.equal(req.method, "POST");
+    uploadStarts++;
     req.socket.destroy();
   });
   try {
@@ -940,9 +1189,13 @@ test("unretried OCI transport failures report sanitized error codes without leak
       token: secretToken, registryUrl: dropper.url,
     }), (err) => {
       assert.match(err.message, /The OCI registry transport did not complete \([A-Z0-9_]+\)\./);
+      assert.equal(err.upstreamReason, "ghcr-transport");
       assert.doesNotMatch(err.message, new RegExp(secretToken));
+      assert.doesNotMatch(err.message, /bearer-drop/);
       return true;
     });
+    assert.equal(blobHeads, 3);
+    assert.equal(uploadStarts, 3);
   } finally {
     await dropper.close();
     rmSync(root, { recursive: true, force: true });
