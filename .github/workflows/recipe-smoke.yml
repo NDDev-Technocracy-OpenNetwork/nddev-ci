@@ -21,6 +21,17 @@ jobs:
       recipe: script-probe
       justfile: tests/fixtures/portable.just
       arguments: '["path with spaces","$(must-stay-literal)","مرحبا-Ә-测试"]'
+  intel:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-26-intel]
+    uses: ./.github/workflows/recipe.yml
+    with:
+      hosted-runner: ${{ matrix.os }}
+      recipe: profile-probe
+      justfile: tests/fixtures/portable.just
+      arguments: '["darwin-x64"]'
   profile:
     strategy:
       fail-fast: false
