@@ -1,15 +1,4 @@
-// Prepare tools from the runner SDK or from verified public release assets.
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import path from "node:path";
-import { loadRegistrySource } from "../../lib/registry-resolve.mjs";
-import { ActionError } from "../../lib/release-asset.mjs";
-import { managedRunner } from "../../lib/runner-profile.mjs";
-import {
-  installHostedTool,
-  linkManagedTool,
-  parseCallerPins,
-  runActionCli,
-} from "../../lib/tool-prepare.mjs";
+import { prepareLinuxTools, runActionCli } from "../../lib/tool-prepare.mjs";
 
 const toolSpecs = Object.freeze({
   betterleaks: {
@@ -55,13 +44,6 @@ const toolSpecs = Object.freeze({
 });
 
 export function prepareMergeStopTools(environment = process.env) {
-  if (process.platform !== "linux" || !["x64", "arm64"].includes(process.arch)) {
-    throw new ActionError("The merge stops require a native Linux x64 or ARM64 runner.");
-  }
-  const tempRoot = (environment.RUNNER_TEMP ?? "").trim();
-  if (!tempRoot || !path.isAbsolute(tempRoot)) {
-    throw new ActionError("Preparing merge-stop tools requires RUNNER_TEMP.");
-  }
   const newClones = environment.NEW_CLONES === "true" || environment["INPUT_NEW-CLONES"] === "true";
   const needed = [
     ...(newClones ? ["jscpd"] : []),
@@ -73,43 +55,12 @@ export function prepareMergeStopTools(environment = process.env) {
     "shellcheck",
     "zizmor",
   ];
-  const binDir = path.join(tempRoot, "nddev-ci", "bin");
-  mkdirSync(binDir, { recursive: true });
-
-  const isManaged = managedRunner(environment.RUNNER_ENVIRONMENT, environment.INPUT_MANAGED);
-  const snapshot = loadRegistrySource(environment, { managed: isManaged });
-  const prepared = {};
-
-  if (isManaged) {
-    for (const toolName of needed) {
-      prepared[toolName] = linkManagedTool(toolName, binDir, { environment, snapshot }).version;
-    }
-    return { binDir, versions: prepared };
-  }
-
-  const callerPins = parseCallerPins(environment.TOOL_PINS ?? environment["INPUT_TOOL-PINS"]);
-  const stagingDir = mkdtempSync(path.join(tempRoot, "nddev-merge-tools-"));
-  try {
-    for (const toolName of needed) {
-      const spec = toolSpecs[toolName];
-      const chosen = installHostedTool({
-        toolName,
-        defaultRepository: spec.repository,
-        defaultAsset: spec.asset,
-        tarMember: spec.member,
-        callerPins,
-        snapshot,
-        arch: process.arch,
-        binDir,
-        stagingDir,
-        environment,
-      });
-      prepared[toolName] = chosen.version;
-    }
-  } finally {
-    rmSync(stagingDir, { recursive: true, force: true });
-  }
-  return { binDir, versions: prepared };
+  const specs = needed.map((name) => ({name, ...toolSpecs[name]}));
+  return prepareLinuxTools(specs, {
+    directory: "nddev-ci",
+    purpose: "Preparing merge-stop tools",
+    rawPins: environment.TOOL_PINS ?? environment["INPUT_TOOL-PINS"],
+  }, environment);
 }
 
 runActionCli(import.meta.url, () => prepareMergeStopTools());

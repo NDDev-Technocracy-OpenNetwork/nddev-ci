@@ -3,7 +3,7 @@ import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, readd
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { loadRegistrySource, resolveTool, resolveToolchain, resolveToolDigest, measureToolVersion } from "../../lib/registry-resolve.mjs";
+import { githubReleaseAsset, loadRegistrySource, resolveTool, resolveToolchain, resolveToolDigest, measureToolVersion } from "../../lib/registry-resolve.mjs";
 import { ActionError, downloadAsset } from "../../lib/release-asset.mjs";
 import { managedRunner } from "../../lib/runner-profile.mjs";
 import {
@@ -503,14 +503,7 @@ export async function installOsvScanner(environment = process.env) {
   const directory = mkdtempSync(path.join(environment.RUNNER_TEMP, "nddev-osv-"));
   const binary = path.join(directory, process.platform === "win32" ? "osv-scanner.exe" : "osv-scanner");
   try {
-    await downloadAsset({
-      repository: pin.repository,
-      tag: `v${pin.version}`,
-      name: pin.asset,
-      sha256: pin.sha256,
-      size: pin.size,
-      ...(pin.id && pin.size ? { asset: pin.id } : {}),
-    }, binary, environment.SDK_GITHUB_TOKEN);
+    await downloadAsset(githubReleaseAsset(pin), binary, environment.SDK_GITHUB_TOKEN);
     chmodSync(binary, 0o755);
     if (measureToolVersion(binary, "osv-scanner", environment) !== pin.version)
       throw new ActionError("The downloaded OSV Scanner reports a different version.");

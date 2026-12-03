@@ -20,6 +20,7 @@ import { extract } from "../../lib/native-member.mjs";
 import { runProjectCommand } from "../../lib/project-command.mjs";
 import {
   findManagedTool,
+  githubReleaseAsset,
   loadRegistrySource,
   measureToolVersion,
   resolveToolDigest,
@@ -129,15 +130,7 @@ async function executable(environment) {
   const pin = resolveToolDigest(snapshot, "just", { version: requested, target });
   const directory = path.join(environment.RUNNER_TEMP, "nddev-ci", "just", `${pin.version}-${pin.sha256.slice(0, 16)}`, target);
   const receipt = path.join(directory, ".binary-sha256");
-  const downloadSpec = {
-    repository: pin.repository,
-    tag: pin.version,
-    name: pin.asset,
-    sha256: pin.sha256,
-    size: pin.size,
-    maxBytes: 64 * 1024 * 1024,
-    ...(pin.id && pin.size ? { asset: pin.id } : {}),
-  };
+  const downloadSpec = { ...githubReleaseAsset(pin, pin.version), maxBytes: 64 * 1024 * 1024 };
   const binary = path.join(directory, process.platform === "win32" ? "just.exe" : "just");
   const cachedSha = pin.binary_sha256 ?? (existsSync(receipt) ? readFileSync(receipt, "utf8").trim() : "");
   if (!existsSync(binary) || !/^[0-9a-f]{64}$/.test(cachedSha) || digest(binary) !== cachedSha) {

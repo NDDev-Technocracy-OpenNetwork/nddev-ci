@@ -11,10 +11,6 @@ name: merge stops
 on:
   workflow_call:
     inputs:
-      mode:
-        description: SDK and runner mode (auto, contour, or public-hosted).
-        type: string
-        default: auto
       retain-runs:
         description: Give each run its own concurrency group and let it finish.
         type: boolean
@@ -37,25 +33,29 @@ on:
         description: Reject new code clones using the pull request base's .jscpd.json.
         type: boolean
         default: false
+      mode:
+        description: SDK and runner mode (auto, contour, or public-hosted).
+        type: string
+        default: auto
       sparse-checkout:
         description: Keep .github and merge-stop policy files. Use when local action metadata is in .github.
         type: boolean
         default: false
       artifact-registry:
-        description: Optional tool-download registry; empty uses the runner setting or official upstream sources.
+        description: Artifact mirror for managed merge stops. An empty input uses the runner setting.
         type: string
         default: ''
       runner:
-        description: The label of our runners, used by private repositories.
+        description: Runner label for private merge-stop jobs.
         type: string
         default: nddev-linux-standart
       runner-profile:
-        description: Managed job platform for profile-aware GitHub fallback.
+        description: Managed platform used to match a scoped GitHub-hosted fallback.
         type: string
         default: ''
       hosted-runner:
         description: >-
-          The GitHub-hosted Linux runner of a public repository: ubuntu-24.04, ubuntu-24.04-arm,
+          GitHub-hosted Linux label for merge stops: ubuntu-latest, ubuntu-24.04, ubuntu-24.04-arm,
           ubuntu-26.04 or ubuntu-26.04-arm.
         type: string
         default: ubuntu-24.04
