@@ -31,7 +31,7 @@ const kind = args.some((flag) => flag.startsWith("--licenses="))
     : args.includes("--all-packages")
       ? "list"
       : "offline";
-fs.appendFileSync(path.join(path.dirname(process.argv[1]), "calls.log"), kind + "\\n");
+fs.appendFileSync(path.join(path.dirname(process.argv[1]), "calls.log"), JSON.stringify({ kind, args }) + "\\n");
 const results = fs.existsSync(path.join(folder, "package-lock.json"))
   ? [{ source: { path: folder, type: "lockfile" }, packages: [{ package: { name: "inert", version: "1.0.0", ecosystem: "npm" } }] }]
   : [];
@@ -79,9 +79,10 @@ function job() {
     INPUT_LICENSES: "Apache-2.0",
   };
   delete environment.NDDEV_CI_ARTIFACT_REGISTRY;
-  const calls = () =>
-    readFileSync(path.join(tools, "calls.log"), "utf8").trim().split("\n");
-  return { root, temporary, output, environment, calls };
+  const invocations = () =>
+    readFileSync(path.join(tools, "calls.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const calls = () => invocations().map(({ kind }) => kind);
+  return { root, temporary, output, environment, calls, invocations };
 }
 
 // curl and the executable stand-in follow the Linux runners the daily scan runs on.
@@ -130,11 +131,15 @@ test("a declared registry provides the day's databases to the daily scan", linux
   assert.deepEqual(readdirSync(other.temporary), []);
 });
 
-test("without a declared registry the scanner downloads its own databases", linux, (t) => {
-  const { root, temporary, output, environment, calls } = job();
+test("without a declared registry the scanner downloads databases with offline source extraction", linux, (t) => {
+  const { root, temporary, output, environment, calls, invocations } = job();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   main(environment);
   assert.deepEqual(calls(), ["download", "licences"]);
+  const [{ args }] = invocations();
+  for (const flag of ["--offline", "--download-offline-databases", "--data-source=native"])
+    assert.ok(args.includes(flag), `database preparation must pass ${flag}`);
+  assert.equal(args.includes("--offline-vulnerabilities"), false);
   assert.equal(existsSync(path.join(output, "licenses.json")), true);
   assert.deepEqual(readdirSync(temporary), []);
 });

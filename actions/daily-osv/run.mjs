@@ -65,7 +65,7 @@ export function main(
       return result.stdout;
     };
     let lookup = [
-      "--offline-vulnerabilities",
+      "--offline",
       "--download-offline-databases",
       "--data-source=native",
     ];
