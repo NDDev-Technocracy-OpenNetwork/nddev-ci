@@ -137,6 +137,17 @@ test("public and unqualified manual selection preserve their routes", () => {
   }
 });
 
+test("recipes accept standard hosted Intel macOS images", () => {
+  const recipe = route("recipe.yml", "recipe");
+  for (const hosted of ["macos-15-intel", "macos-26-intel"]) {
+    assert.equal(recipe({ privateRepo: false, hosted }), hosted);
+    assert.equal(recipe({ labels: ["runner:github"], hosted }), hosted);
+    assert.equal(recipe({ hosted }), "managed-example");
+  }
+  assert.equal(recipe({ privateRepo: false, hosted: "macos-26-large" }), "");
+  assert.equal(recipe({ labels: ["runner:github"], hosted: "macos-26-large" }), "");
+});
+
 test("explicit modes select the stated runner and auto honors an approved fallback", () => {
   for (const select of [route("check.yml", "check"), route("recipe.yml", "recipe"), route("merge-stops.yml", "stops")]) {
     assert.equal(select({mode: "public-hosted", hosted: "ubuntu-latest"}), "ubuntu-latest");
