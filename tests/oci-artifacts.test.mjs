@@ -481,21 +481,38 @@ test("OCI chunked upload stays within GHCR's 4 MiB PATCH limit by default and re
   }
 });
 
-test("OCI publication retries transient manifest verification failures and reports exhausted HTTP status", async (t) => {
+test("OCI publication retries transient verification failures and refuses changed manifests immediately", async (t) => {
   const work = mkdtempSync(path.join(tmpdir(), "oci-verify-"));
   t.after(() => rmSync(work, { recursive: true, force: true }));
   writeFileSync(path.join(work, "item.txt"), "hello");
+  const overwriteError = { message: "Artifact build changed concurrently during upload." };
 
-  for (const { name, failures, error, attempts } of [
+  for (const { name, failures, mutateAfterPut, error, attempts } of [
     { name: "transient 404", failures: [404], attempts: 2 },
     { name: "transient 503", failures: [503], attempts: 2 },
     { name: "transient transport failure", failures: ["disconnect"], attempts: 2 },
     { name: "persistent 404", failures: [404, 404, 404], error: { message: /HTTP 404/ }, attempts: 3 },
     { name: "persistent 503", failures: [503, 503, 503], error: { message: /HTTP 503/, upstreamReason: "ghcr-5xx" }, attempts: 3 },
     { name: "forbidden", failures: [403], error: { message: /HTTP 403/ }, attempts: 1 },
+    {
+      name: "different manifest digest",
+      mutateAfterPut: (body) => Buffer.concat([body, Buffer.from("\n")]),
+      error: overwriteError,
+      attempts: 1,
+    },
+    {
+      name: "different writer ID",
+      mutateAfterPut: (body) => {
+        const manifest = JSON.parse(body.toString("utf8"));
+        manifest.annotations["org.nddev.ci.writer_id"] = "other-concurrent-writer";
+        return Buffer.from(JSON.stringify(manifest, null, 2) + "\n");
+      },
+      error: overwriteError,
+      attempts: 1,
+    },
   ]) {
     await t.test(name, async (subtest) => {
-      const reg = await startOciRegistry({ manifestReadFailures: failures });
+      const reg = await startOciRegistry({ manifestReadFailures: failures, mutateAfterPut });
       subtest.after(reg.close);
       const tag = artifactTag(1, 1, "build");
       const push = pushOciArtifact({
@@ -510,24 +527,7 @@ test("OCI publication retries transient manifest verification failures and repor
   }
 });
 
-test("OCI publication refuses a different manifest digest without retrying", async (t) => {
-  const work = mkdtempSync(path.join(tmpdir(), "oci-verify-digest-"));
-  t.after(() => rmSync(work, { recursive: true, force: true }));
-  writeFileSync(path.join(work, "item.txt"), "hello");
-  const reg = await startOciRegistry({
-    mutateAfterPut: (body) => Buffer.concat([body, Buffer.from("\n")]),
-  });
-  t.after(reg.close);
-
-  await assert.rejects(pushOciArtifact({
-    repository: where.repository, sha: where.sha, branch: where.branch, runId: 1, runAttempt: 1,
-    name: "build", pathsText: "item.txt", cwd: work, allowedRoots: [work],
-    token: "fixture-token", registryUrl: reg.url,
-  }), { message: "Artifact build changed concurrently during upload." });
-  assert.deepEqual(reg.manifestGets, [artifactTag(1, 1, "build")]);
-});
-
-test("OCI transfer refuses concurrent overwrite, tampered blobs and missing packages permission without leaking tokens", async () => {
+test("OCI transfer refuses tampered blobs and missing packages permission without leaking tokens", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "oci-neg-"));
   const work = path.join(root, "work");
   mkdirSync(work, { recursive: true });
@@ -535,13 +535,6 @@ test("OCI transfer refuses concurrent overwrite, tampered blobs and missing pack
   const secretToken = "ghs_do_not_leak_this_token";
 
   const authFail = await startOciRegistry({ failAuth: "push" });
-  const raced = await startOciRegistry({
-    mutateAfterPut: (body) => {
-      const manifest = JSON.parse(body.toString("utf8"));
-      manifest.annotations["org.nddev.ci.writer_id"] = "other-concurrent-writer";
-      return Buffer.from(JSON.stringify(manifest, null, 2) + "\n");
-    },
-  });
   const corrupted = await startOciRegistry({ corruptBlob: true });
   try {
     await assert.rejects(pushOciArtifact({
@@ -553,13 +546,6 @@ test("OCI transfer refuses concurrent overwrite, tampered blobs and missing pack
       assert.doesNotMatch(err.message, new RegExp(secretToken));
       return true;
     });
-
-    await assert.rejects(pushOciArtifact({
-      repository: where.repository, sha: where.sha, branch: where.branch, runId: 1, runAttempt: 1,
-      name: "build", pathsText: "item.txt", cwd: work, allowedRoots: [work],
-      token: secretToken, registryUrl: raced.url,
-    }), { message: "Artifact build changed concurrently during upload." });
-    assert.deepEqual(raced.manifestGets, [artifactTag(1, 1, "build")]);
 
     await pushOciArtifact({
       repository: where.repository, sha: where.sha, branch: where.branch, runId: 1, runAttempt: 1,
@@ -574,7 +560,6 @@ test("OCI transfer refuses concurrent overwrite, tampered blobs and missing pack
     assert.equal(existsSync(path.join(root, "out")), false);
   } finally {
     await authFail.close();
-    await raced.close();
     await corrupted.close();
     rmSync(root, { recursive: true, force: true });
   }
