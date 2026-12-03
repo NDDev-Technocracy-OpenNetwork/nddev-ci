@@ -14,7 +14,8 @@ Let Renovate or Dependabot update the pin. Each workflow and action declaration 
 `mode: auto` (the default), `contour`, or `public-hosted`.
 
 - **Contour** runs on managed runners. The protected registry snapshot selects versions from the
-  managed SDK. Supply the snapshot inputs described below.
+  managed SDK. Existing callers without a snapshot can use exact SDK selections and preinstalled
+  runner tools. Bare SDK and tool names require the protected snapshot.
 - **Public hosted** runs on GitHub-hosted runners. The library release includes
   [hosted-manifest.json](hosted-manifest.json), which supplies the task runner, SDKs, check tools,
   security scanners and image builder. A project can select SDKs by name. The

@@ -4,7 +4,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { runInNewContext } from "node:vm";
 import path from "node:path";
-import { cachePlan as planCache, imageKey, javaVersion, main as run, managedPython, managedTools, selections as select, supported, verify as verifySdk } from "../actions/hosted-sdk/run.mjs";
+import { cachePlan as planCache, imageKey, installOsvScanner, javaVersion, main as run, managedPython, managedTools, selections as select, supported, verify as verifySdk } from "../actions/hosted-sdk/run.mjs";
 import { selectRelease } from "../actions/hosted-sdk/flutter.mjs";
 import { dartArchive, dartDigest } from "../actions/hosted-sdk/dart.mjs";
 import { parseAndroidPackage, parseAndroidSdkSpec, writeAndroidLicenses } from "../actions/hosted-sdk/android.mjs";
@@ -62,6 +62,33 @@ test("public toolchain names and OSV resolve from the release without protected 
     assert.match(text, /^osv-scanner-version=\d+\.\d+\.\d+$/m);
     assert.match(text, /"SDK_TOOLS":"osv-scanner@/);
   }
+});
+
+test("managed SDK validation without a snapshot accepts exact versions and rejects registry names", (t) => {
+  const folder = mkdtempSync(path.join(tmpdir(), "managed-sdk-validation-"));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  const output = path.join(folder, "output");
+  const managed = {RUNNER_ENVIRONMENT: "self-hosted", SDK_RUNNER_ENVIRONMENT: "self-hosted", SDK_MANAGED: "true"};
+  run("validate", {...managed, GITHUB_OUTPUT: output});
+  const emptySelection = readFileSync(output, "utf8");
+  assert.match(emptySelection, /^bootstrap=false\ncache-key=$/m);
+  assert.match(emptySelection, /^rust-version=$/m);
+  run("validate", {...managed, SDK_RUST_VERSION: "1.100.0", GITHUB_OUTPUT: output});
+  assert.match(readFileSync(output, "utf8"), /^rust-version=1\.100\.0$/m);
+
+  for (const selection of [
+    {SDK_TOOLCHAINS: "rust"},
+    {SDK_TOOLS: "osv-scanner"},
+    {SDK_ANDROID_SDK: "platform-tools"},
+  ]) {
+    assert.throws(() => run("validate", {...managed, ...selection}), /NDDEV_CI_REGISTRY_SNAPSHOT/);
+  }
+  assert.throws(() => selections({...managed, SDK_RUST_VERSION: "1.0.0"}), /outside the snapshot/);
+});
+
+test("the hosted OSV installer cannot use the release manifest on a managed runner", async () => {
+  await assert.rejects(() => installOsvScanner({RUNNER_ENVIRONMENT: "self-hosted"}),
+    /requires NDDEV_CI_REGISTRY_SNAPSHOT/);
 });
 
 test("only exact caller versions can select SDK downloads", () => {
@@ -190,6 +217,7 @@ test("a managed runner puts the declared line of a tool first when two lines sta
       PATH: `${older}:${process.env.PATH}`, GITHUB_PATH: path.join(root, "path"),
       GITHUB_OUTPUT: path.join(root, "output")};
     assert.deepEqual(managedTools({...managed, SDK_TOOLS: "fixture-ci-tool@1.1.0"}), [newer]);
+    assert.deepEqual(verifySdk({...managed, SDK_TOOLS: "fixture-ci-tool@1.1.0"}).tools, {"fixture-ci-tool": "1.1.0"});
     assert.deepEqual(verify({...managed, SDK_TOOLS: "fixture-ci-tool@1.1.0"}).tools, {"fixture-ci-tool": "1.1.0"});
     assert.deepEqual(verify({...managed, SDK_TOOLS: "fixture-ci-tool@1.0.0"}).tools, {"fixture-ci-tool": "1.0.0"});
     main("verify", {...managed, SDK_TOOLS: "fixture-ci-tool@1.1.0"});
@@ -610,6 +638,7 @@ test("managed SDK resolves Temurin JDK, uv arch aliases, Flutter, Dart, Rust too
     };
 
     assert.deepEqual(managedTools(env), [cmakeBin, mavenBin, batsBin]);
+    assert.equal(verifySdk(env).versions.rust, "1.100.0");
     main("verify", env);
 
     const receipt = JSON.parse(readFileSync(out, "utf8").trim().slice("receipt=".length));
@@ -834,6 +863,12 @@ test("Android SDK cache planning, license acceptance and managed verification fo
       assert.ok(exportedEnv.includes(`ANDROID_SDK_ROOT=${androidHome}`));
       assert.ok(exportedPath.includes(path.join(cmdDir, "bin")));
       assert.ok(exportedPath.includes(ptDir));
+
+      assert.deepEqual(verifySdk({
+        SDK_RUNNER_ENVIRONMENT: "self-hosted",
+        RUNNER_TOOL_CACHE: cache,
+        SDK_ANDROID_SDK: "platform-tools@37.0.3",
+      }).android, {"platform-tools": "37.0.3"});
 
       // Mismatched revision must fail verification cleanly.
       assert.throws(() => verify({

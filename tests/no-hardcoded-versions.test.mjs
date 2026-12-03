@@ -105,11 +105,14 @@ test("every preparation reusable workflow receives protected registry input ahea
   }
 });
 
-test("managed jobs require their protected snapshot while hosted jobs receive the release manifest", () => {
-  assert.throws(() => loadRegistrySource({RUNNER_ENVIRONMENT: "self-hosted"}), /requires NDDEV_CI_REGISTRY_SNAPSHOT/);
-  assert.throws(() => loadRegistrySource({SDK_RUNNER_ENVIRONMENT: "github-hosted", SDK_MANAGED: "true"}),
-    /requires NDDEV_CI_REGISTRY_SNAPSHOT/);
+test("only hosted and standalone jobs receive the release manifest without a snapshot", () => {
+  assert.equal(loadRegistrySource({RUNNER_ENVIRONMENT: "self-hosted"}), null);
+  assert.equal(loadRegistrySource({RUNNER_ENVIRONMENT: "self-hosted"}, {managed: false}), null);
+  assert.equal(loadRegistrySource({SDK_RUNNER_ENVIRONMENT: "github-hosted", SDK_MANAGED: "true"}), null);
   assert.throws(() => loadRegistrySource({NDDEV_CI_REGISTRY_SNAPSHOT: "relative"}), /must be an absolute path/);
+  assert.throws(() => loadRegistrySource({
+    RUNNER_ENVIRONMENT: "self-hosted", NDDEV_CI_REGISTRY_SNAPSHOT: "relative",
+  }), /must be an absolute path/);
   const hosted = loadRegistrySource({RUNNER_ENVIRONMENT: "github-hosted"});
   assert.equal(hosted.schema_version, 1);
   assert.match(resolveToolDigest(hosted, "just", {target: "linux-x64"}).sha256, /^[a-f0-9]{64}$/);

@@ -218,11 +218,14 @@ test("managed just frontend selects the snapshot version from RUNNER_TOOL_CACHE 
     assert.equal(readFileSync(out, "utf8").trim(), "just-version=1.60.0");
     assert.equal(readFileSync(ghPath, "utf8").trim(), path.dirname(v60Real));
 
-    await assert.rejects(() => prepareFrontend({
+    const withoutSnapshot = {
       RUNNER_ENVIRONMENT: "self-hosted",
+      INPUT_MANAGED: "true",
       RUNNER_TOOL_CACHE: cache,
       PATH: path.join(root, "empty"),
-    }), /requires NDDEV_CI_REGISTRY_SNAPSHOT/);
+    };
+    assert.equal(await prepareFrontend(withoutSnapshot), v60Real);
+    assert.equal(await prepareFrontend({...withoutSnapshot, "INPUT_JUST-VERSION": "1.59.0"}), realpathSync(v59));
 
     // Requesting a version outside the snapshot fails cleanly.
     await assert.rejects(() => prepareFrontend({

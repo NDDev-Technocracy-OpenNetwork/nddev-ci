@@ -1,21 +1,27 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { gzipSync } from "node:zlib";
 import { main as registryInputMain } from "../actions/registry-input/run.mjs";
 import { resolveSelectionEnvironment } from "../actions/hosted-sdk/run.mjs";
+import { verifyManagedBuildx } from "../actions/image-builder/resolve.mjs";
 import { prepareFrontend } from "../actions/recipe/run.mjs";
+import { prepareScanner } from "../lib/dependency-scan.mjs";
 import {
   checkDockerfileImages,
   checkWorkflowActions,
+  loadRegistrySource,
   loadRegistrySnapshot,
   prepareActionFromRegistry,
+  resolveTool,
 } from "../lib/registry-resolve.mjs";
 import { resolveBetterleaksVersion } from "../lib/secret-scan.mjs";
+import { prepareLinuxTools } from "../lib/tool-prepare.mjs";
+import { writeSdkRegistry } from "./fixtures/sdk-registry.mjs";
 
 function deliverSnapshot(tempDir, commit, toml) {
   const bytes = Buffer.from(JSON.stringify({
@@ -36,6 +42,63 @@ function deliverSnapshot(tempDir, commit, toml) {
   });
   return readFileSync(envFile, "utf8").trim().slice("NDDEV_CI_REGISTRY_SNAPSHOT=".length);
 }
+
+test("managed Buildx verification uses the protected snapshot when available", (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "managed-buildx-registry-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const managed = { RUNNER_ENVIRONMENT: "self-hosted", PATH: root };
+  assert.deepEqual(verifyManagedBuildx(managed), { checked: false });
+  if (process.platform === "win32") return;
+  const snapshot = writeSdkRegistry(root, { buildx: ["0.1.0"] });
+  const withSnapshot = { ...managed, NDDEV_CI_REGISTRY_SNAPSHOT: snapshot };
+  const docker = path.join(root, "docker");
+  writeFileSync(docker, "#!/bin/sh\nprintf 'github.com/docker/buildx v0.1.0\\n'\n", { mode: 0o755 });
+  assert.deepEqual(verifyManagedBuildx(withSnapshot), { checked: true, version: "0.1.0" });
+  writeFileSync(docker, "#!/bin/sh\nprintf 'github.com/docker/buildx v0.2.0\\n'\n");
+  assert.throws(() => verifyManagedBuildx(withSnapshot), /outside the snapshot/);
+});
+
+test("managed check tools and scanners use the runner cache without a snapshot", {
+  skip: process.platform !== "linux",
+}, async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "managed-tool-registry-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cache = path.join(root, "cache");
+  const managed = { RUNNER_ENVIRONMENT: "self-hosted", INPUT_MANAGED: "true",
+    RUNNER_TOOL_CACHE: cache, RUNNER_TEMP: root, PATH: path.join(root, "empty") };
+  const version = "9.8.7";
+  const binaries = {};
+  for (const [name, prefix] of [["osv-scanner", "osv-scanner version:"], ["betterleaks", "betterleaks"]]) {
+    const bin = path.join(cache, name, version, process.arch, name);
+    mkdirSync(path.dirname(bin), { recursive: true });
+    writeFileSync(bin, `#!/bin/sh\nprintf '${prefix} ${version}\\n'\n`, { mode: 0o755 });
+    binaries[name] = realpathSync(bin);
+  }
+  const toolOptions = { directory: "security", purpose: "Security tools" };
+  const specs = [{ name: "betterleaks" }];
+  const prepared = prepareLinuxTools(specs, toolOptions, managed);
+  assert.deepEqual(prepared.versions, { betterleaks: version });
+  assert.equal(realpathSync(path.join(prepared.binDir, "betterleaks")), binaries.betterleaks);
+  assert.equal(await prepareScanner(root, managed), binaries["osv-scanner"]);
+  assert.equal(resolveBetterleaksVersion(managed), version);
+
+  const pinned = "9.8.6";
+  const snapshot = writeSdkRegistry(root, {
+    betterleaks: { kind: "tool", versions: [pinned] },
+    "osv-scanner": { kind: "tool", versions: [pinned] },
+  });
+  const withSnapshot = { ...managed, NDDEV_CI_REGISTRY_SNAPSHOT: snapshot };
+  assert.throws(() => prepareLinuxTools(specs, toolOptions, withSnapshot), /does not provide a verified betterleaks/);
+  await assert.rejects(() => prepareScanner(root, withSnapshot), /does not provide a verified osv-scanner/);
+  assert.equal(resolveBetterleaksVersion(withSnapshot), pinned);
+});
+
+test("Betterleaks uses the public release pin on hosted runners and standalone", () => {
+  const release = loadRegistrySource({ RUNNER_ENVIRONMENT: "github-hosted" });
+  const version = resolveTool(release, "betterleaks").version;
+  assert.equal(resolveBetterleaksVersion({ RUNNER_ENVIRONMENT: "github-hosted" }), version);
+  assert.equal(resolveBetterleaksVersion({}), version);
+});
 
 test("bumping all four registry kinds (toolchain, tool, image, action) in the snapshot reaches jobs with zero library changes", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "reg-e2e-bump-"));
