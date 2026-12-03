@@ -498,6 +498,13 @@ const pushFixture = (work, registryUrl, options = {}) => pushOciArtifact({
   token: "fixture-token", registryUrl, ...options,
 });
 
+function pushWorkspace(t, payload = "hello") {
+  const work = mkdtempSync(path.join(tmpdir(), "oci-push-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  writeFileSync(path.join(work, "item.txt"), payload);
+  return work;
+}
+
 function failPushRequest(req, res, failure) {
   if (failure === "disconnect") req.socket.destroy();
   else {
@@ -508,11 +515,9 @@ function failPushRequest(req, res, failure) {
 }
 
 test("OCI push retries transient errors at each registry step", async (t) => {
-  const work = mkdtempSync(path.join(tmpdir(), "oci-push-retry-"));
-  t.after(() => rmSync(work, { recursive: true, force: true }));
   const payload = "hello, registry";
+  const work = pushWorkspace(t, payload);
   const digest = sha(payload);
-  writeFileSync(path.join(work, "item.txt"), payload);
 
   for (const target of ["token", "manifest head", "blob head", "blob session", "blob put", "blob chunk", "blob commit", "manifest put"]) {
     for (const failure of ["disconnect", { status: 503 }]) {
@@ -559,11 +564,9 @@ test("OCI push retries transient errors at each registry step", async (t) => {
 });
 
 test("OCI push accepts a committed chunked blob after the commit response is lost", async (t) => {
-  const work = mkdtempSync(path.join(tmpdir(), "oci-committed-"));
-  t.after(() => rmSync(work, { recursive: true, force: true }));
   const payload = "hello, registry";
+  const work = pushWorkspace(t, payload);
   const digest = sha(payload);
-  writeFileSync(path.join(work, "item.txt"), payload);
   let sessions = 0;
   let commits = 0;
   const reg = await startOciRegistry({
@@ -584,15 +587,13 @@ test("OCI push accepts a committed chunked blob after the commit response is los
 });
 
 test("OCI push retries an interrupted token response body", async (t) => {
-  const work = mkdtempSync(path.join(tmpdir(), "oci-token-body-"));
-  t.after(() => rmSync(work, { recursive: true, force: true }));
-  writeFileSync(path.join(work, "item.txt"), "hello");
+  const work = pushWorkspace(t);
   let tokenRequests = 0;
   const reg = await startOciRegistry({
-    onPushRequest(stage, _req, res) {
+    onPushRequest(stage, req, res) {
       if (stage !== "token" || ++tokenRequests !== 1) return;
-      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": "100", Connection: "close" });
-      res.end('{"token":');
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.write('{"token":', () => req.socket.destroy());
       return true;
     },
   });
@@ -602,9 +603,7 @@ test("OCI push retries an interrupted token response body", async (t) => {
 });
 
 test("OCI push fails without retry on permanent or rate-limited responses", async (t) => {
-  const work = mkdtempSync(path.join(tmpdir(), "oci-push-refused-"));
-  t.after(() => rmSync(work, { recursive: true, force: true }));
-  writeFileSync(path.join(work, "item.txt"), "hello");
+  const work = pushWorkspace(t);
   for (const stage of ["token", "manifest head", "blob head", "blob session", "manifest put"]) {
     for (const [name, status, headers, message] of [
       ["403", 403, {}, /GHCR refused .*access/],
@@ -635,9 +634,7 @@ test("OCI push fails without retry on permanent or rate-limited responses", asyn
 });
 
 test("OCI blob upload reports the last HTTP status after three sessions", async (t) => {
-  const work = mkdtempSync(path.join(tmpdir(), "oci-blob-exhausted-"));
-  t.after(() => rmSync(work, { recursive: true, force: true }));
-  writeFileSync(path.join(work, "item.txt"), "hello");
+  const work = pushWorkspace(t);
   const statuses = [500, 502, 504];
   let starts = 0;
   const reg = await startOciRegistry({
@@ -655,10 +652,8 @@ test("OCI blob upload reports the last HTTP status after three sessions", async 
 });
 
 test("OCI chunked upload refuses a file that grows before commit", async (t) => {
-  const work = mkdtempSync(path.join(tmpdir(), "oci-blob-size-"));
-  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const work = pushWorkspace(t);
   const file = path.join(work, "item.txt");
-  writeFileSync(file, "hello");
   let sessions = 0;
   let commits = 0;
   const reg = await startOciRegistry({
@@ -675,9 +670,7 @@ test("OCI chunked upload refuses a file that grows before commit", async (t) => 
 });
 
 test("OCI push sanitizes connection errors and stops retrying after three attempts", async (t) => {
-  const work = mkdtempSync(path.join(tmpdir(), "oci-push-connect-"));
-  t.after(() => rmSync(work, { recursive: true, force: true }));
-  writeFileSync(path.join(work, "item.txt"), "hello");
+  const work = pushWorkspace(t);
   const secret = "ghs_secret_upload_token";
   const fetch = globalThis.fetch;
 
@@ -709,9 +702,7 @@ test("OCI push sanitizes connection errors and stops retrying after three attemp
 });
 
 test("OCI manifest push reports the last transient failure separately from verification", async (t) => {
-  const work = mkdtempSync(path.join(tmpdir(), "oci-manifest-push-"));
-  t.after(() => rmSync(work, { recursive: true, force: true }));
-  writeFileSync(path.join(work, "item.txt"), "hello");
+  const work = pushWorkspace(t);
   for (const [failure, cause, reason] of [
     [{ status: 503 }, "HTTP 503", "ghcr-5xx"],
     ["disconnect", "UND_ERR_SOCKET", "ghcr-transport"],
@@ -737,9 +728,7 @@ test("OCI manifest push reports the last transient failure separately from verif
 });
 
 test("OCI publication retries transient verification failures and refuses changed manifests immediately", async (t) => {
-  const work = mkdtempSync(path.join(tmpdir(), "oci-verify-"));
-  t.after(() => rmSync(work, { recursive: true, force: true }));
-  writeFileSync(path.join(work, "item.txt"), "hello");
+  const work = pushWorkspace(t);
   const overwriteError = { message: "Artifact build changed concurrently during upload." };
 
   for (const { name, failures, mutateAfterPut, error, attempts } of [
@@ -770,11 +759,7 @@ test("OCI publication retries transient verification failures and refuses change
       const reg = await startOciRegistry({ manifestReadFailures: failures, mutateAfterPut });
       subtest.after(reg.close);
       const tag = artifactTag(1, 1, "build");
-      const push = pushOciArtifact({
-        repository: where.repository, sha: where.sha, branch: where.branch, runId: 1, runAttempt: 1,
-        name: "build", pathsText: "item.txt", cwd: work, allowedRoots: [work],
-        token: "fixture-token", registryUrl: reg.url,
-      });
+      const push = pushFixture(work, reg.url);
       if (error) await assert.rejects(push, error);
       else assert.equal((await push).tag, tag);
       assert.deepEqual(reg.manifestGets, Array(attempts).fill(tag));
