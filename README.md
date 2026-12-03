@@ -436,6 +436,8 @@ digest, `package.xml` and license preparation in the same `ANDROID_HOME` layout 
 runners). Preparation uses the embedded action runtime, so it requires no preinstalled Node SDK.
 
 Linux and Windows ARM64 reject Flutter and Android SDK; Windows ARM64 rejects Temurin Java.
+For `cargo-deny`, select a Linux, Windows or Apple Silicon macOS hosted runner. Upstream
+publishes no Intel macOS binary.
 For standalone Dart, use `dart-version`. On hosted runners the stable archive is verified against
 its official SHA-256 before use. Managed runners verify their installed Dart executable.
 Native tools such as FFmpeg require a separately qualified provider and the project's

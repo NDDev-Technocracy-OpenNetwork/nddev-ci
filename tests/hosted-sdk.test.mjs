@@ -389,6 +389,22 @@ test("Flutter is selected only where it publishes an SDK", () => {
   assert.throws(() => supported({java: "25.0.5"}, "win32", "arm64"), /Windows on ARM64/);
 });
 
+test("hosted cargo-deny validation rejects Intel macOS and accepts supported targets", () => {
+  const environment = {...hosted, SDK_TOOLS: "zizmor,cargo-deny"};
+  const intelMac = {platform: "darwin", arch: "x64"};
+  assert.throws(() => run("validate", environment, intelMac), /cargo-deny publishes no Intel macOS binary/);
+
+  for (const [platform, arch] of [["linux", "x64"], ["linux", "arm64"], ["darwin", "arm64"], ["win32", "x64"]]) {
+    run("validate", environment, {platform, arch});
+  }
+  run("validate", {...hosted, SDK_TOOLS: "zizmor"}, intelMac);
+  run("validate", {
+    SDK_RUNNER_ENVIRONMENT: "self-hosted",
+    SDK_TOOLS: "cargo-deny",
+    NDDEV_CI_REGISTRY_SNAPSHOT: fixtureRegistry,
+  }, intelMac);
+});
+
 test("Flutter comes from one stable entry of the official manifest with its digest", () => {
   const origin = "https://storage.googleapis.com/flutter_infra_release/releases";
   const entry = (fields) => ({channel: "stable", version: "3.47.9", dart_sdk_version: "3.13.7",
