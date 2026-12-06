@@ -181,6 +181,15 @@ test("inline merge stops check out LFS pointers without downloading the objects"
   },
 ));
 
+async function startFixtureWorker(env, worker) {
+  const state = startInlineStops(env, worker);
+  for (let i = 0; i < 100 && !existsSync(path.join(state, "started")); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.ok(existsSync(path.join(state, "started")));
+  return state;
+}
+
 test("background stops overlap project work and join their separate outputs", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "background-stops-"));
   try {
@@ -200,11 +209,7 @@ test("background stops overlap project work and join their separate outputs", as
     const summary = path.join(root, "summary");
     const env = { ...process.env, RUNNER_TEMP: root, MERGE_STOPS_ISOLATED_WORKTREE: "true",
       GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary };
-    const state = startInlineStops(env, worker);
-    for (let i = 0; i < 100 && !existsSync(path.join(state, "started")); i++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    assert.ok(existsSync(path.join(state, "started")));
+    const state = await startFixtureWorker(env, worker);
     assert.equal(existsSync(path.join(state, "result")), false);
     assert.equal(await joinInlineStops({ ...env, MERGE_STOPS_STATE: state }), 1);
     assert.equal(readFileSync(output, "utf8"), `state=${state}\nfailure-layer=project\nfailure-reason=merge-stop-secret\n`);
@@ -235,11 +240,7 @@ test("joining cancelled background stops stops the process group and removes its
     `);
     const env = { ...process.env, RUNNER_TEMP: root, MERGE_STOPS_ISOLATED_WORKTREE: "true",
       GITHUB_WORKSPACE: workspace, GITHUB_OUTPUT: "", GITHUB_STEP_SUMMARY: "" };
-    const state = startInlineStops(env, worker);
-    for (let i = 0; i < 100 && !existsSync(path.join(state, "started")); i++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    assert.ok(existsSync(path.join(state, "started")));
+    const state = await startFixtureWorker(env, worker);
     const pid = Number(readFileSync(path.join(state, "pid"), "utf8"));
     assert.equal(await joinInlineStops({ ...env, MERGE_STOPS_STATE: state, MERGE_STOPS_CANCELLED: "true" }), 1);
     assert.equal(existsSync(state), false);
