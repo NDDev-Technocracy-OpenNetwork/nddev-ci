@@ -749,6 +749,21 @@ test("OCI bounds repeated PATCH retries and uses full-jitter exponential delays"
   assert.deepEqual(retryCounts, { "oci-upload": 2 });
 });
 
+test("OCI retry admission does not depend on a random draw near the request deadline", async (t) => {
+  t.mock.method(Math, "random", () => 0);
+  let attempts = 0;
+  let retries = 0;
+  await assert.rejects(retryableFetch(async () => {
+    attempts++;
+    return new Response(null, { status: 503 });
+  }, {
+    retry: true, timeout: 120, consume: async () => {},
+    onRetry: () => { retries++; },
+  }), /after 1 attempt \(HTTP 503\)/);
+  assert.equal(attempts, 1);
+  assert.equal(retries, 0);
+});
+
 test("OCI action reports retry counts on successful pulls and exhausted failures", async (t) => {
   const work = pushWorkspace(t, "hello, registry");
   let manifestRequests = 0;
