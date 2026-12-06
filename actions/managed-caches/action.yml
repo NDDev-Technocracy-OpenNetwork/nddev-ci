@@ -1,0 +1,21 @@
+name: Managed dependency caches
+description: Warm locked uv wheels and use the configured Gradle mirror on managed runners.
+inputs:
+  working-directory:
+    description: The project folder whose dependency caches are prepared.
+    default: '.'
+runs:
+  using: composite
+  steps:
+    - name: Warm locked uv wheels from the artifact registry
+      if: env.NDDEV_CI_ARTIFACT_REGISTRY != '' && env.UV_CACHE_DIR != ''
+      uses: $/actions/uv-cache
+      with:
+        working-directory: ${{ inputs.working-directory }}
+
+    - name: Route Gradle through the artifact registry
+      if: runner.environment == 'self-hosted' && env.NDDEV_CI_ARTIFACT_REGISTRY != '' && env.GRADLE_USER_HOME != ''
+      # Keep the Node action so its post step restores the wrapper.
+      uses: $/actions/gradle-mirror
+      with:
+        working-directory: ${{ inputs.working-directory }}
