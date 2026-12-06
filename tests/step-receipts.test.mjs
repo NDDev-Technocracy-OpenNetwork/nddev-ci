@@ -591,6 +591,15 @@ test("CI inputs select a full PR check for the exact merge commit", async () => 
     [["rust-toolchain.toml"], true],
     [["config/runtime/linux-x64.lock.toml"], true],
     [["checks/.ruff.toml"], true],
+    ...["python/requirements-dev.txt", "flake.lock", "gradle/libs.versions.toml",
+      "web/next.config.mjs", "web/vite.config.ts", "astro.config.mjs", "svelte.config.js",
+      "tailwind.config.ts", "postcss.config.cjs", ".dockerignore", "compose.dev.yaml",
+      "compose.yml", "build.zig", "build.zig.zon", ".npmrc", "pnpm-workspace.yaml",
+      "Package.swift"].map((file) => [[file], true]),
+    ...[".github/ISSUE_TEMPLATE/bug.yml", ".github/PULL_REQUEST_TEMPLATE.md",
+      ".github/PULL_REQUEST_TEMPLATE/feature.md", ".github/CODEOWNERS", "renovate.json"]
+      .map((file) => [[file], false]),
+    [[".github/CODEOWNERS", "package.json"], true],
     [null, true],
   ]) {
     const changed = async ({ baseSha: base, headSha: head }) => {
@@ -599,6 +608,25 @@ test("CI inputs select a full PR check for the exact merge commit", async () => 
       return files;
     };
     assert.equal(await planPrCheck(environment, changed), expected, JSON.stringify(files));
+  }
+});
+
+test("PR classifier exposes structured check kind and reason", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "pr-classifier-"));
+  try {
+    const output = path.join(root, "outputs");
+    for (const [files, full, reason] of [
+      [["README.md"], false, "ordinary-change"],
+      [["build.zig"], true, "ci-inputs"],
+      [null, true, "diff-unavailable"],
+    ]) {
+      writeFileSync(output, "");
+      assert.equal(await planPrCheck({ GITHUB_OUTPUT: output }, async () => files), full);
+      assert.equal(readFileSync(output, "utf8"),
+        `full=${full}\ncheck-kind=${full ? "full" : "short"}\ncheck-reason=${reason}\n`);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

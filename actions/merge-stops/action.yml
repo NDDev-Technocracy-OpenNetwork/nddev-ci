@@ -18,6 +18,15 @@ inputs:
   isolated-worktree:
     description: Read the exact merge in a temporary worktree, away from the project workspace.
     default: 'false'
+  mode:
+    description: Run stops synchronously, start or join isolated stops, or prepare tools only.
+    default: 'run'
+  state:
+    description: State returned by the start mode.
+    default: ''
+  cancelled:
+    description: Stop an outstanding background run rather than waiting for its result.
+    default: 'false'
   openapi-schema:
     description: Optional path to the self-contained, committed OpenAPI schema.
     default: ''
@@ -34,6 +43,9 @@ inputs:
     description: Existing job token for GitHub release and object reads.
     default: ${{ github.token }}
 outputs:
+  state:
+    description: Background run state for the join step.
+    value: ${{ steps.run.outputs.state }}
   failure-layer:
     description: "'project' when a merge stop judged the change; empty otherwise."
     value: ${{ steps.run.outputs.failure-layer }}
@@ -44,25 +56,62 @@ runs:
   using: composite
   steps:
     - name: File contents of the change
+      if: inputs.mode != 'tools' && inputs.mode != 'join'
       uses: $/actions/change-objects
       with:
         base: ${{ inputs.base || github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         head: ${{ inputs.head || github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         merge: ${{ inputs.merge || github.sha }}
 
+    - name: Exact hosted tool cache key
+      continue-on-error: true
+      id: cache-key
+      if: inputs.mode != 'join' && runner.environment == 'github-hosted'
+      shell: bash
+      env:
+        NEW_CLONES: ${{ inputs.new-clones }}
+        OPENAPI_SCHEMA: ${{ inputs.openapi-schema }}
+        TOOL_PINS: ${{ inputs.tool-pins }}
+      run: node "$GITHUB_ACTION_PATH/prepare-tools.mjs" cache-key
+
+    - name: Restore merge-stop tools
+      continue-on-error: true
+      id: cache
+      if: steps.cache-key.outputs.cache-key != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: ${{ steps.cache-key.outputs.cache-key }}
+        path: ${{ runner.temp }}/nddev-ci/merge-stop-archives
+
     - name: Tools
+      if: inputs.mode != 'join'
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
         NEW_CLONES: ${{ inputs.new-clones }}
         OPENAPI_SCHEMA: ${{ inputs.openapi-schema }}
         TOOL_PINS: ${{ inputs.tool-pins }}
+        MERGE_STOP_CACHE: ${{ steps.cache-key.outputs.cache-key != '' }}
       run: node "$GITHUB_ACTION_PATH/prepare-tools.mjs"
+
+    - name: Keep verified merge-stop tools
+      continue-on-error: true
+      if: >-
+        (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') &&
+        steps.cache-key.outputs.cache-key != '' && steps.cache.outputs.cache-hit != 'true' &&
+        contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name)
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: ${{ steps.cache-key.outputs.cache-key }}
+        path: ${{ runner.temp }}/nddev-ci/merge-stop-archives
 
     - name: Run merge stops
       id: run
+      if: always() && inputs.mode != 'tools' && (inputs.mode == 'join' || success())
       shell: bash
       env:
+        MERGE_STOPS_STATE: ${{ inputs.state }}
+        MERGE_STOPS_CANCELLED: ${{ inputs.cancelled }}
         MERGE_STOPS_BASE: ${{ inputs.base || github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         MERGE_STOPS_HEAD: ${{ inputs.head || github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         MERGE_STOPS_MERGE: ${{ inputs.merge || github.sha }}
@@ -72,5 +121,6 @@ runs:
         MERGE_STOPS_OPENAPI_SCHEMA: ${{ inputs.openapi-schema }}
         MERGE_STOPS_UPSTREAM_BRANCH: ${{ inputs.upstream-branch }}
         MERGE_STOPS_GITHUB_TOKEN: ${{ inputs.github-token }}
+        MERGE_STOPS_MODE: ${{ inputs.mode }}
         MERGE_STOPS_BIN: ${{ runner.temp }}/nddev-ci/bin
       run: node "$GITHUB_ACTION_PATH/run.mjs"

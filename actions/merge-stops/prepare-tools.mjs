@@ -1,4 +1,9 @@
-import { prepareLinuxTools, runActionCli } from "../../lib/tool-prepare.mjs";
+import { createHash } from "node:crypto";
+import { appendFileSync } from "node:fs";
+import path from "node:path";
+import { loadRegistrySource } from "../../lib/registry-resolve.mjs";
+import { managedRunner } from "../../lib/runner-profile.mjs";
+import { parseCallerPins, resolveHostedToolSelection, prepareLinuxTools, runActionCli } from "../../lib/tool-prepare.mjs";
 
 const toolSpecs = Object.freeze({
   betterleaks: {
@@ -43,7 +48,7 @@ const toolSpecs = Object.freeze({
   },
 });
 
-export function prepareMergeStopTools(environment = process.env) {
+function selectedSpecs(environment) {
   const newClones = environment.NEW_CLONES === "true" || environment["INPUT_NEW-CLONES"] === "true";
   const needed = [
     ...(newClones ? ["jscpd"] : []),
@@ -55,12 +60,38 @@ export function prepareMergeStopTools(environment = process.env) {
     "shellcheck",
     "zizmor",
   ];
-  const specs = needed.map((name) => ({name, ...toolSpecs[name]}));
-  return prepareLinuxTools(specs, {
+  return needed.map((name) => ({name, ...toolSpecs[name]}));
+}
+
+export function mergeStopCacheKey(environment = process.env, arch = process.arch) {
+  if (managedRunner(environment.RUNNER_ENVIRONMENT, environment.INPUT_MANAGED)) return "";
+  const snapshot = loadRegistrySource(environment, { managed: false });
+  const callerPins = parseCallerPins(environment.TOOL_PINS ?? environment["INPUT_TOOL-PINS"]);
+  const selected = selectedSpecs(environment).map(({ name, repository, asset }) => {
+    const { version, expectedSha } = resolveHostedToolSelection({
+      toolName: name, defaultRepository: repository, defaultAsset: asset, callerPins, snapshot, arch,
+    });
+    return [name, version, expectedSha];
+  });
+  const digest = createHash("sha256").update(JSON.stringify(selected)).digest("hex");
+  return `merge-stop-tools-v1-${process.platform}-${arch}-${digest}`;
+}
+
+export function prepareMergeStopTools(environment = process.env) {
+  return prepareLinuxTools(selectedSpecs(environment), {
     directory: "nddev-ci",
     purpose: "Preparing merge-stop tools",
     rawPins: environment.TOOL_PINS ?? environment["INPUT_TOOL-PINS"],
+    // Cache the pinned archives rather than trusting an independently cached executable.
+    archiveCache: environment.MERGE_STOP_CACHE === "true"
+      ? path.join(environment.RUNNER_TEMP, "nddev-ci", "merge-stop-archives") : undefined,
   }, environment);
 }
 
-runActionCli(import.meta.url, () => prepareMergeStopTools());
+runActionCli(import.meta.url, () => {
+  if (process.argv[2] === "cache-key") {
+    appendFileSync(process.env.GITHUB_OUTPUT, `cache-key=${mergeStopCacheKey()}\n`);
+  } else {
+    prepareMergeStopTools();
+  }
+});

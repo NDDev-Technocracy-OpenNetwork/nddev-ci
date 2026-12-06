@@ -150,6 +150,12 @@ outputs:
   full-pr-check:
     description: 'true when the pull request requires full verification.'
     value: ${{ steps.pr-check.outputs.full }}
+  check-kind:
+    description: The selected pull request check, short or full; empty when classification is skipped.
+    value: ${{ steps.pr-check.outputs.check-kind }}
+  check-reason:
+    description: Reason for the selected pull request check; empty when classification is skipped.
+    value: ${{ steps.pr-check.outputs.check-reason }}
   read-token:
     description: The scoped App read token, for complete to revoke; empty without one.
     value: ${{ steps.read-app-token.outputs.token }}

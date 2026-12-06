@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, openSync, closeSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -302,7 +303,7 @@ export async function runMergeStops(environment = process.env, { customChecks = 
   const targetSummary = environment.GITHUB_STEP_SUMMARY || "";
   const outputFile = environment.GITHUB_OUTPUT || "";
 
-  const scratchDir = mkdtempSync(path.join(tempRoot, "nddev-merge-stops-"));
+  const scratchDir = mkdtempSync(path.join(environment.MERGE_STOPS_BACKGROUND || tempRoot, "nddev-merge-stops-"));
   const isolate = environment.MERGE_STOPS_ISOLATED_WORKTREE === "true";
   const cwd = isolate ? path.join(scratchDir, "source") : workspace;
   let added = false;
@@ -406,6 +407,10 @@ export async function runMergeStops(environment = process.env, { customChecks = 
       return entry.value;
     });
 
+    // Keep the planner measurement after the project command as well as the parallel stops.
+    if (environment.MERGE_STOPS_BACKGROUND) {
+      while (!existsSync(path.join(environment.MERGE_STOPS_BACKGROUND, "joined"))) await delay(100);
+    }
     // Run planner-speed uncontended after parallel checks settle so CPU timings stay clean.
     const plannerCheck = customChecks ? null : await runNodeAction("planner-speed/run.mjs", {
       cwd, env: envWithBin, extraEnv: { INPUT_BASE: base, INPUT_MERGE: merge },
@@ -443,11 +448,142 @@ export async function runMergeStops(environment = process.env, { customChecks = 
   }
 }
 
+const statePrefix = "nddev-inline-stops-";
+
+function signalProcess(pid, signal) {
+  try {
+    process.kill(pid, signal);
+    return true;
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+    return false;
+  }
+}
+
+function signalGroup(pid, signal) {
+  return signalProcess(-pid, signal);
+}
+
+export function startInlineStops(environment = process.env, worker = fileURLToPath(import.meta.url)) {
+  if (process.platform !== "linux" || environment.MERGE_STOPS_ISOLATED_WORKTREE !== "true") {
+    throw new Error("Background merge stops require a Linux runner and an isolated worktree.");
+  }
+  const state = mkdtempSync(path.join(environment.RUNNER_TEMP, statePrefix));
+  const log = openSync(path.join(state, "log"), "w");
+  let pid;
+  try {
+    const child = spawn(process.execPath, [worker], {
+      detached: true,
+      stdio: ["ignore", log, log],
+      env: {
+        ...environment,
+        MERGE_STOPS_MODE: "worker", MERGE_STOPS_BACKGROUND: state,
+        GITHUB_OUTPUT: path.join(state, "outputs"),
+        GITHUB_STEP_SUMMARY: path.join(state, "summary"),
+        GITHUB_ENV: path.join(state, "env"),
+        GITHUB_PATH: path.join(state, "path"),
+      },
+    });
+    pid = child.pid;
+    if (!pid) throw new Error("Could not start background merge stops.");
+    writeFileSync(path.join(state, "pid"), String(pid));
+    child.unref();
+    if (environment.GITHUB_OUTPUT) appendFileSync(environment.GITHUB_OUTPUT, `state=${state}\n`);
+    return state;
+  } catch (error) {
+    try {
+      if (pid) signalGroup(pid, "SIGKILL");
+    } finally {
+      rmSync(state, { recursive: true, force: true });
+    }
+    throw error;
+  } finally {
+    closeSync(log);
+  }
+}
+
+function removeInlineWorktrees(state, environment) {
+  const cwd = environment.GITHUB_WORKSPACE || process.cwd();
+  const list = spawnSync("git", ["worktree", "list", "--porcelain", "-z"], { cwd, env: environment, encoding: "utf8" });
+  if (list.status !== 0) throw new Error("Could not list cancelled merge-stop worktrees.");
+  const worktrees = list.stdout.split("\0")
+    .filter((line) => line.startsWith("worktree " + state + path.sep))
+    .map((line) => line.slice("worktree ".length))
+    .sort((a, b) => b.length - a.length);
+  for (const worktree of worktrees) {
+    const removed = spawnSync("git", ["worktree", "remove", "--force", worktree], { cwd, env: environment, encoding: "utf8" });
+    if (removed.status !== 0) throw new Error("Could not remove a cancelled merge-stop worktree.");
+  }
+}
+
+export async function joinInlineStops(environment = process.env) {
+  const state = environment.MERGE_STOPS_STATE || "";
+  if (path.dirname(state) !== environment.RUNNER_TEMP || !path.basename(state).startsWith(statePrefix)) {
+    throw new Error("Invalid background merge-stop state.");
+  }
+  const pid = Number(readFileSync(path.join(state, "pid"), "utf8"));
+  if (!Number.isSafeInteger(pid) || pid <= 1) throw new Error("Invalid background merge-stop process.");
+  const result = path.join(state, "result");
+  let cancelled = environment.MERGE_STOPS_CANCELLED === "true";
+  const cancel = () => { cancelled = true; };
+  process.on("SIGINT", cancel);
+  process.on("SIGTERM", cancel);
+  try {
+    try {
+      if (!cancelled) writeFileSync(path.join(state, "joined"), "");
+      while (!cancelled && signalProcess(pid, 0)) await delay(100);
+    } finally {
+      // A descendant may outlive the worker. Do not let it keep the join waiting.
+      if (signalGroup(pid, "SIGTERM")) {
+        for (let i = 0; i < 10 && signalGroup(pid, 0); i++) await delay(100);
+        signalGroup(pid, "SIGKILL");
+      }
+      if (!existsSync(result)) removeInlineWorktrees(state, environment);
+    }
+    const log = path.join(state, "log");
+    if (existsSync(log)) process.stdout.write(readFileSync(log));
+    for (const [name, destination] of [["outputs", environment.GITHUB_OUTPUT], ["summary", environment.GITHUB_STEP_SUMMARY]]) {
+      const source = path.join(state, name);
+      if (destination && existsSync(source)) appendFileSync(destination, readFileSync(source));
+    }
+    if (cancelled) return 1;
+    if (!existsSync(result)) throw new Error("Background merge stops exited without a result.");
+    return Number(readFileSync(result, "utf8")) === 0 ? 0 : 1;
+  } finally {
+    process.off("SIGINT", cancel);
+    process.off("SIGTERM", cancel);
+    rmSync(state, { recursive: true, force: true });
+  }
+}
+
+async function main(environment = process.env) {
+  const mode = environment.MERGE_STOPS_MODE || "run";
+  if (mode === "start") {
+    startInlineStops(environment);
+    return 0;
+  }
+  if (mode === "join") return joinInlineStops(environment);
+  let code = 1;
+  try {
+    code = await runMergeStops(environment);
+  } catch (error) {
+    console.error(`::error::${String(error.message).replace(/[\r\n%]/g, " ")}`);
+    if (environment.GITHUB_OUTPUT) appendFileSync(environment.GITHUB_OUTPUT, "failure-layer=library\nfailure-reason=merge-stops-execution-failed\n");
+  }
+  if (mode === "worker") {
+    const state = environment.MERGE_STOPS_BACKGROUND;
+    writeFileSync(path.join(state, "result.tmp"), String(code));
+    renameSync(path.join(state, "result.tmp"), path.join(state, "result"));
+  }
+  return code;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  runMergeStops().then((code) => {
+  main().then((code) => {
     process.exitCode = code;
   }).catch((error) => {
     console.error(`::error::${String(error.message).replace(/[\r\n%]/g, " ")}`);
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, "failure-layer=library\nfailure-reason=merge-stops-execution-failed\n");
     process.exitCode = 1;
   });
 }
