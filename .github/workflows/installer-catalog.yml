@@ -27,7 +27,7 @@ jobs:
       CARGO_DENY_VERSION: ${{ matrix.os != 'windows-11-arm' && '0.22.1' || '' }}
     steps:
       - name: Install the declared tools from the candidate catalog
-        uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: biome@${{ env.BIOME_VERSION }},typos@${{ env.TYPOS_VERSION }}${{ env.CARGO_DENY_VERSION && format(',cargo-deny@{0}', env.CARGO_DENY_VERSION) || '' }}
           checksum: true
