@@ -64,6 +64,7 @@ runs:
         merge: ${{ inputs.merge || github.sha }}
 
     - name: Exact hosted tool cache key
+      continue-on-error: true
       id: cache-key
       if: inputs.mode != 'join' && runner.environment == 'github-hosted'
       shell: bash
@@ -74,6 +75,7 @@ runs:
       run: node "$GITHUB_ACTION_PATH/prepare-tools.mjs" cache-key
 
     - name: Restore merge-stop tools
+      continue-on-error: true
       id: cache
       if: steps.cache-key.outputs.cache-key != ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -93,6 +95,7 @@ runs:
       run: node "$GITHUB_ACTION_PATH/prepare-tools.mjs"
 
     - name: Keep verified merge-stop tools
+      continue-on-error: true
       if: >-
         (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') &&
         steps.cache-key.outputs.cache-key != '' && steps.cache.outputs.cache-hit != 'true' &&

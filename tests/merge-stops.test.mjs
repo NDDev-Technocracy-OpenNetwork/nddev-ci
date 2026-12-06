@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -248,6 +248,76 @@ test("joining cancelled background stops stops the process group and removes its
     assert.equal(existsSync(state), false);
     assert.equal(git("worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).length, 1);
     assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a failed start terminates the worker group before removing its state", linuxBackground, async ({ mock }) => {
+  const root = mkdtempSync(path.join(tmpdir(), "background-start-failure-"));
+  try {
+    const worker = path.join(root, "worker.mjs");
+    writeFileSync(worker, "setInterval(() => {}, 1000);");
+    const kill = process.kill;
+    const calls = [];
+    mock.method(process, "kill", (pid, signal) => {
+      calls.push([pid, signal]);
+      return kill(pid, signal);
+    });
+    assert.throws(() => startInlineStops({
+      ...process.env, RUNNER_TEMP: root, MERGE_STOPS_ISOLATED_WORKTREE: "true",
+      GITHUB_OUTPUT: root,
+    }, worker), { code: "EISDIR" });
+    assert.equal(calls.length, 1);
+    const [group, signal] = calls[0];
+    assert.ok(group < -1);
+    assert.equal(signal, "SIGKILL");
+    assert.deepEqual(readdirSync(root), ["worker.mjs"]);
+    for (let i = 0; i < 100; i++) {
+      try {
+        kill(-group, 0);
+      } catch (error) {
+        assert.equal(error.code, "ESRCH");
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.fail("The failed start left its worker running.");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("joining an exited worker terminates descendants even without a result", linuxBackground, async ({ mock }) => {
+  const root = mkdtempSync(path.join(tmpdir(), "background-stray-"));
+  try {
+    execFileSync("git", ["init", "--quiet", root]);
+    const pid = 12345;
+    let calls = [];
+    let groupAlive = true;
+    // The worker is gone, but a descendant keeps its process group alive.
+    mock.method(process, "kill", (target, signal) => {
+      calls.push([target, signal]);
+      if (target === -pid && signal === "SIGTERM") {
+        groupAlive = false;
+        return true;
+      }
+      if (target === -pid && groupAlive) throw new Error("Waited on the group instead of the worker.");
+      throw Object.assign(new Error("No such process"), { code: "ESRCH" });
+    });
+    for (const hasResult of [false, true]) {
+      calls = [];
+      groupAlive = true;
+      const state = mkdtempSync(path.join(root, "nddev-inline-stops-"));
+      writeFileSync(path.join(state, "pid"), String(pid));
+      if (hasResult) writeFileSync(path.join(state, "result"), "0");
+      const joined = joinInlineStops({ RUNNER_TEMP: root, GITHUB_WORKSPACE: root, MERGE_STOPS_STATE: state });
+      if (hasResult) assert.equal(await joined, 0);
+      else await assert.rejects(joined, /exited without a result/);
+      assert.deepEqual(calls.slice(0, 2), [[pid, 0], [-pid, "SIGTERM"]]);
+      assert.equal(groupAlive, false);
+      assert.equal(existsSync(state), false);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

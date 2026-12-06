@@ -450,14 +450,18 @@ export async function runMergeStops(environment = process.env, { customChecks = 
 
 const statePrefix = "nddev-inline-stops-";
 
-function signalGroup(pid, signal) {
+function signalProcess(pid, signal) {
   try {
-    process.kill(-pid, signal);
+    process.kill(pid, signal);
     return true;
   } catch (error) {
     if (error.code !== "ESRCH") throw error;
     return false;
   }
+}
+
+function signalGroup(pid, signal) {
+  return signalProcess(-pid, signal);
 }
 
 export function startInlineStops(environment = process.env, worker = fileURLToPath(import.meta.url)) {
@@ -466,6 +470,7 @@ export function startInlineStops(environment = process.env, worker = fileURLToPa
   }
   const state = mkdtempSync(path.join(environment.RUNNER_TEMP, statePrefix));
   const log = openSync(path.join(state, "log"), "w");
+  let pid;
   try {
     const child = spawn(process.execPath, [worker], {
       detached: true,
@@ -479,13 +484,18 @@ export function startInlineStops(environment = process.env, worker = fileURLToPa
         GITHUB_PATH: path.join(state, "path"),
       },
     });
-    if (!child.pid) throw new Error("Could not start background merge stops.");
-    writeFileSync(path.join(state, "pid"), String(child.pid));
+    pid = child.pid;
+    if (!pid) throw new Error("Could not start background merge stops.");
+    writeFileSync(path.join(state, "pid"), String(pid));
     child.unref();
     if (environment.GITHUB_OUTPUT) appendFileSync(environment.GITHUB_OUTPUT, `state=${state}\n`);
     return state;
   } catch (error) {
-    rmSync(state, { recursive: true, force: true });
+    try {
+      if (pid) signalGroup(pid, "SIGKILL");
+    } finally {
+      rmSync(state, { recursive: true, force: true });
+    }
     throw error;
   } finally {
     closeSync(log);
@@ -519,14 +529,16 @@ export async function joinInlineStops(environment = process.env) {
   process.on("SIGINT", cancel);
   process.on("SIGTERM", cancel);
   try {
-    if (!cancelled) writeFileSync(path.join(state, "joined"), "");
-    while (!cancelled && !existsSync(result) && signalGroup(pid, 0)) await delay(100);
-    if (!existsSync(result)) {
+    try {
+      if (!cancelled) writeFileSync(path.join(state, "joined"), "");
+      while (!cancelled && signalProcess(pid, 0)) await delay(100);
+    } finally {
+      // A descendant may outlive the worker. Do not let it keep the join waiting.
       if (signalGroup(pid, "SIGTERM")) {
         for (let i = 0; i < 10 && signalGroup(pid, 0); i++) await delay(100);
         signalGroup(pid, "SIGKILL");
       }
-      removeInlineWorktrees(state, environment);
+      if (!existsSync(result)) removeInlineWorktrees(state, environment);
     }
     const log = path.join(state, "log");
     if (existsSync(log)) process.stdout.write(readFileSync(log));
