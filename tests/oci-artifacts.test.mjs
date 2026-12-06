@@ -25,6 +25,7 @@ import {
   defaultChunkBytes,
   inspectOciArtifact,
   ociArchiveLayerMediaType,
+  ociZstdArchiveLayerMediaType,
   ociArtifactType,
   ociManifestMediaType,
   packDeterministicTarGz,
@@ -32,6 +33,7 @@ import {
   pullOciArtifacts,
   pushOciArtifact,
   repositoryIsPrivate,
+  registryBackoff,
   retryableFetch,
   unpackSafeTarGz,
   validateOciArtifact,
@@ -128,7 +130,7 @@ async function startOciRegistry({
       if (req.method === "PATCH") {
         const offset = chunks.reduce((sum, c) => sum + c.length, 0);
         const contentRange = req.headers["content-range"] ?? "";
-        if (onPushRequest?.("blob chunk", req, res, { id, contentRange })) return;
+        if (onPushRequest?.("blob chunk", req, res, { id, contentRange, body, chunks })) return;
         const rangeMatch = /^(0|[1-9]\d*)-(0|[1-9]\d*)$/.exec(contentRange);
         const rangeOk = rangeMatch && Number(rangeMatch[1]) === offset && Number(rangeMatch[2]) === offset + body.length - 1;
         if (body.length > maxPatchBytes || !rangeOk) {
@@ -144,6 +146,16 @@ async function startOciRegistry({
         res.writeHead(202, {
           Location: `/v2/${pkg}/blobs/uploads/${id}`,
           Range: badRange ? "0-0" : `0-${Math.max(0, total - 1)}`,
+        });
+        res.end();
+        return;
+      }
+      if (req.method === "GET") {
+        if (onPushRequest?.("blob status", req, res, { id, chunks })) return;
+        const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+        res.writeHead(204, {
+          Location: `/v2/${pkg}/blobs/uploads/${id}?resumed=1`,
+          Range: `0-${Math.max(0, total - 1)}`,
         });
         res.end();
         return;
@@ -175,6 +187,7 @@ async function startOciRegistry({
         return;
       }
       if (req.method === "GET") {
+        if (onPushRequest?.("blob download", req, res, { digest })) return;
         if (!data) { res.writeHead(404); res.end(); return; }
         if (redirectStorage) {
           res.writeHead(307, { Location: `${storage.url}/blobs/${encodeURIComponent(digest)}` });
@@ -546,7 +559,17 @@ test("OCI push retries transient errors at each registry step", async (t) => {
         if (target === "blob put") {
           assert.deepEqual(blobRequests, [["head"], ["blob put", "u2"], ["head"], ["blob put", "u3"]]);
         }
-        if (target === "blob chunk" || target === "blob commit") {
+        assert.deepEqual(pushed.retryCounts, {
+          [target === "token" ? "oci-token" : target.startsWith("manifest") ? "oci-manifest" : "oci-upload"]: 1,
+        });
+        if (target === "blob chunk") {
+          assert.equal(matching[0].id, matching[1].id);
+          assert.deepEqual(blobRequests, [
+            ["head"], ["chunk", "u2", "0-3"], ["chunk", "u2", "4-7"], ["chunk", "u2", "4-7"],
+            ["chunk", "u2", "8-11"], ["chunk", "u2", "12-14"], ["blob commit", "u2"],
+          ]);
+        }
+        if (target === "blob commit") {
           assert.notEqual(matching[0].id, matching[1].id);
           assert.deepEqual(blobRequests.slice(0, 3), [["head"], ["chunk", "u2", "0-3"], ["chunk", "u2", "4-7"]]);
           assert.deepEqual(blobRequests.slice(-6), [
@@ -561,6 +584,209 @@ test("OCI push retries transient errors at each registry step", async (t) => {
       });
     }
   }
+});
+
+test("OCI resumes from partially or fully accepted PATCH bytes and uses the status Location", async (t) => {
+  const work = pushWorkspace(t, "hello, registry");
+  for (const accepted of [0, 2, 4]) {
+    await t.test(`${accepted} bytes accepted`, async (subtest) => {
+      let failed = false;
+      let statusRequests = 0;
+      const ranges = [];
+      const reg = await startOciRegistry({
+        onPushRequest(stage, req, res, details) {
+          if (stage === "blob status") statusRequests++;
+          if (stage !== "blob chunk") return;
+          ranges.push(details.contentRange);
+          if (!failed && details.contentRange === "4-7") {
+            failed = true;
+            details.chunks.push(details.body.subarray(0, accepted));
+            return failPushRequest(req, res, "disconnect");
+          }
+          if (ranges.length === 3) assert.match(req.url, /resumed=1/);
+        },
+      });
+      subtest.after(reg.close);
+      const pushed = await pushFixture(work, reg.url, { chunkBytes: 4 });
+      assert.equal(statusRequests, 1);
+      assert.deepEqual(pushed.retryCounts, { "oci-upload": 1 });
+      assert.equal(ranges[2], `${4 + accepted}-${7 + accepted}`);
+      assert.equal(reg.blobs.get(sha("hello, registry")).toString(), "hello, registry");
+    });
+  }
+});
+
+test("OCI retries the status read and resumes an empty upload in the same session", async (t) => {
+  const work = pushWorkspace(t, "hello, registry");
+  let firstChunk = true;
+  let statusRequests = 0;
+  const sessions = new Set();
+  const reg = await startOciRegistry({
+    onPushRequest(stage, req, res, details) {
+      if (stage === "blob chunk") {
+        sessions.add(details.id);
+        if (firstChunk) {
+          firstChunk = false;
+          return failPushRequest(req, res, { status: 503 });
+        }
+      }
+      if (stage === "blob status" && ++statusRequests === 1) return failPushRequest(req, res, { status: 502 });
+    },
+  });
+  t.after(reg.close);
+  const pushed = await pushFixture(work, reg.url, { chunkBytes: 4 });
+  assert.deepEqual([...sessions], ["u2"]);
+  assert.equal(statusRequests, 2);
+  assert.deepEqual(pushed.retryCounts, { "oci-upload": 2 });
+  assert.equal(reg.blobs.get(sha("hello, registry")).toString(), "hello, registry");
+});
+
+test("OCI PATCH and status reads fail fast on rate limits and permanent responses", async (t) => {
+  const work = pushWorkspace(t, "hello, registry");
+  for (const stage of ["blob chunk", "blob status"]) {
+    for (const failure of [
+      { status: 400 },
+      { status: 429 },
+      { status: 503, headers: { "Retry-After": "60" } },
+      { status: 503, headers: { "x-ratelimit-remaining": "0" } },
+    ]) {
+      await t.test(`${stage} HTTP ${failure.status} ${JSON.stringify(failure.headers ?? {})}`, async (subtest) => {
+        let failures = 0;
+        const reg = await startOciRegistry({
+          onPushRequest(step, req, res, details) {
+            if (step === stage) {
+              failures++;
+              return failPushRequest(req, res, failure);
+            }
+            if (stage === "blob status" && step === "blob chunk" && details.contentRange === "4-7")
+              return failPushRequest(req, res, { status: 503 });
+          },
+        });
+        subtest.after(reg.close);
+        const retryCounts = {};
+        await assert.rejects(pushFixture(work, reg.url, { chunkBytes: 4, retryCounts }), new RegExp(`HTTP ${failure.status}`));
+        assert.equal(failures, 1);
+        assert.deepEqual(retryCounts, stage === "blob status" ? { "oci-upload": 1 } : {});
+      });
+    }
+  }
+});
+
+test("OCI falls back to a new upload when status reports 404 or 416", async (t) => {
+  const work = pushWorkspace(t, "hello, registry");
+  for (const status of [404, 416]) {
+    await t.test(String(status), async (subtest) => {
+      let failed = false;
+      const sessions = [];
+      const reg = await startOciRegistry({
+        onPushRequest(stage, req, res, details) {
+          if (stage === "blob chunk") {
+            sessions.push(details.id);
+            if (!failed && details.contentRange === "4-7") {
+              failed = true;
+              return failPushRequest(req, res, { status: 503 });
+            }
+          }
+          if (stage === "blob status") return failPushRequest(req, res, { status });
+        },
+      });
+      subtest.after(reg.close);
+      const pushed = await pushFixture(work, reg.url, { chunkBytes: 4 });
+      assert.deepEqual([...new Set(sessions)], ["u2", "u3"]);
+      assert.deepEqual(pushed.retryCounts, { "oci-upload": 2 });
+      assert.equal(reg.blobs.get(sha("hello, registry")).toString(), "hello, registry");
+    });
+  }
+});
+
+test("OCI recovery refuses invalid ranges, foreign locations, and permanent errors without restarting", async (t) => {
+  const work = pushWorkspace(t, "hello, registry");
+  for (const [range, location, status, message] of [
+    ["0-2", "/unused", 204, /unexpected range/],
+    ["0-8", "/unused", 204, /unexpected range/],
+    ["malformed", "/unused", 204, /unexpected range/],
+    ["0-3", "https://example.com/session", 204, /credentials cannot leave/],
+    ["0-3", "/unused", 403, /refused push access/],
+    ["0-3", "/unused", 503, /failed after 3 attempts/],
+  ]) {
+    await t.test(`${status} ${range} ${location}`, async (subtest) => {
+      const sessions = new Set();
+      const reg = await startOciRegistry({
+        onPushRequest(stage, req, res, details) {
+          if (stage === "blob chunk") {
+            sessions.add(details.id);
+            if (details.contentRange === "4-7") return failPushRequest(req, res, { status: 503 });
+          }
+          if (stage === "blob status") return failPushRequest(req, res, { status, headers: { Range: range, Location: location } });
+        },
+      });
+      subtest.after(reg.close);
+      await assert.rejects(pushFixture(work, reg.url, { chunkBytes: 4 }), message);
+      assert.deepEqual([...sessions], ["u2"]);
+    });
+  }
+});
+
+test("OCI bounds repeated PATCH retries and uses full-jitter exponential delays", async (t) => {
+  const random = t.mock.method(Math, "random", () => 0.5);
+  assert.deepEqual([0, 1, 2, 3, 10].map(registryBackoff), [125, 250, 500, 1000, 1000]);
+  random.mock.mockImplementation(() => 0);
+  assert.equal(registryBackoff(2), 0);
+  const work = pushWorkspace(t, "hello, registry");
+  let failed = 0;
+  const reg = await startOciRegistry({
+    onPushRequest(stage, req, res, details) {
+      if (stage === "blob chunk" && details.contentRange === "4-7") {
+        failed++;
+        return failPushRequest(req, res, { status: 503 });
+      }
+    },
+  });
+  t.after(reg.close);
+  const retryCounts = {};
+  await assert.rejects(pushFixture(work, reg.url, { chunkBytes: 4, retryCounts }), /HTTP 503/);
+  assert.equal(failed, 3);
+  assert.deepEqual(retryCounts, { "oci-upload": 2 });
+});
+
+test("OCI action reports retry counts on successful pulls and exhausted failures", async (t) => {
+  const work = pushWorkspace(t, "hello, registry");
+  let manifestRequests = 0;
+  let downloads = 0;
+  const reg = await startOciRegistry({
+    redirectStorage: false,
+    manifestReadFailures: [null, 503],
+    onPushRequest(stage, req, res) {
+      if (stage === "blob download" && ++downloads === 1) return failPushRequest(req, res, { status: 503 });
+      if (stage === "manifest head") manifestRequests++;
+    },
+  });
+  t.after(reg.close);
+  const pushed = await pushFixture(work, reg.url);
+  const { main } = await import("../actions/oci-artifact/run.mjs");
+  const output = path.join(work, "outputs");
+  const summary = path.join(work, "summary");
+  const env = {
+    INPUT_MODE: "pull", INPUT_NAME: "build", INPUT_DIRECTORY: "pulled", RUNNER_TEMP: work,
+    GITHUB_REPOSITORY: where.repository, GITHUB_SHA: where.sha, GITHUB_RUN_ID: "1", GITHUB_RUN_ATTEMPT: "1",
+    "INPUT_GITHUB-TOKEN": "fixture-token", "INPUT_REGISTRY-URL": reg.url,
+    GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary,
+  };
+  const pulled = await main(env);
+  assert.deepEqual(pulled.retryCounts, { "oci-manifest": 1, "oci-download": 1 });
+  assert.match(readFileSync(output, "utf8"), /retry-count=2\nretry-counts=\{"oci-manifest":1,"oci-download":1\}/);
+  assert.match(readFileSync(summary, "utf8"), /OCI registry retries: 2/);
+  assert.equal(pulled.artifacts[0].digest, pushed.digest);
+  assert.equal(manifestRequests, 1);
+
+  const broken = await startOciRegistry({
+    onPushRequest(stage, req, res) {
+      if (stage === "token") return failPushRequest(req, res, { status: 503 });
+    },
+  });
+  t.after(broken.close);
+  await assert.rejects(main({ ...env, INPUT_DIRECTORY: "broken", "INPUT_REGISTRY-URL": broken.url }), /failed after 3 attempts/);
+  assert.match(readFileSync(output, "utf8"), /retry-count=2\nretry-counts=\{"oci-token":2\}/);
 });
 
 test("OCI push accepts a committed chunked blob after the commit response is lost", async (t) => {
@@ -1202,7 +1428,7 @@ test("unretried OCI transport failures report sanitized error codes without leak
   }
 });
 
-test("OCI push packs directories over 128 files into one deterministic tar+gzip layer and unpacks or retains it by mode", async () => {
+test("OCI push packs directories over 128 files into one deterministic tar+zstd layer and unpacks or retains it by mode", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "oci-bundle-"));
   const reg = await startOciRegistry();
   try {
@@ -1246,7 +1472,7 @@ test("OCI push packs directories over 128 files into one deterministic tar+gzip 
     assert.equal(validateResult.bundled, true);
     assert.equal(validateResult.files.length, 136);
 
-    // Push twice under different artifact names to prove byte-for-byte deterministic tar+gzip digests.
+    // Push twice under different artifact names to prove byte-for-byte deterministic tar+zstd digests.
     const first = await pushOciArtifact({
       repository: where.repository,
       sha: where.sha,
@@ -1262,7 +1488,7 @@ test("OCI push packs directories over 128 files into one deterministic tar+gzip 
       registryUrl: reg.url,
     });
     assert.equal(first.bundled, true);
-    assert.equal(first.archiveTitle, "site-dist.tar.gz");
+    assert.equal(first.archiveTitle, "site-dist.tar.zst");
     assert.equal(first.files.length, 136);
 
     const second = await pushOciArtifact({
@@ -1298,11 +1524,11 @@ test("OCI push packs directories over 128 files into one deterministic tar+gzip 
     assert.equal(inspected.manifest.mediaType, ociManifestMediaType);
     assert.equal(inspected.manifest.artifactType, ociArtifactType);
     assert.equal(inspected.manifest.layers.length, 1);
-    assert.equal(inspected.manifest.layers[0].mediaType, ociArchiveLayerMediaType);
-    assert.equal(inspected.manifest.layers[0].annotations["org.opencontainers.image.title"], "site-dist.tar.gz");
-    assert.equal(inspected.manifest.layers[0].annotations["org.nddev.ci.archive"], "tar+gzip");
+    assert.equal(inspected.manifest.layers[0].mediaType, ociZstdArchiveLayerMediaType);
+    assert.equal(inspected.manifest.layers[0].annotations["org.opencontainers.image.title"], "site-dist.tar.zst");
+    assert.equal(inspected.manifest.layers[0].annotations["org.nddev.ci.archive"], "tar+zstd");
     assert.equal(inspected.manifest.layers[0].annotations["org.nddev.ci.file_count"], "136");
-    assert.equal(inspected.manifest.annotations["org.nddev.ci.archive"], "tar+gzip");
+    assert.equal(inspected.manifest.annotations["org.nddev.ci.archive"], "tar+zstd");
     assert.equal(inspected.manifest.annotations["org.nddev.ci.file_count"], "136");
 
     // topLevelOnly: false unpacks all 136 files including PAX paths, empty files and executable bits.
@@ -1327,7 +1553,7 @@ test("OCI push packs directories over 128 files into one deterministic tar+gzip 
       assert.equal(statSync(path.join(unpackedDir, "_astro", "chunks", "run.sh")).mode & 0o100, 0o100);
     }
 
-    // topLevelOnly: true keeps the single top-level tar+gzip archive intact for release/controller consumers.
+    // topLevelOnly: true keeps the single top-level tar+zstd archive intact for release/controller consumers.
     const topLevelDir = path.join(root, "top-level");
     const topLevel = await pullOciArtifacts({
       repository: where.repository,
@@ -1341,8 +1567,40 @@ test("OCI push packs directories over 128 files into one deterministic tar+gzip 
       token: "ghs_bundle_token",
       registryUrl: reg.url,
     });
-    assert.deepEqual(topLevel.files.map((f) => f.name), ["site-dist.tar.gz"]);
-    assert.equal(sha(readFileSync(path.join(topLevelDir, "site-dist.tar.gz"))), first.archiveDigest);
+    assert.deepEqual(topLevel.files.map((f) => f.name), ["site-dist.tar.zst"]);
+    assert.equal(sha(readFileSync(path.join(topLevelDir, "site-dist.tar.zst"))), first.archiveDigest);
+
+    // Previously published gzip bundles remain readable, including top-level release transfers.
+    const legacyArchive = await packDeterministicTarGz(first.files, path.join(root, "legacy.tar.gz"));
+    reg.blobs.set(legacyArchive.digest, readFileSync(legacyArchive.path));
+    const legacyManifest = structuredClone(inspected.manifest);
+    legacyManifest.annotations["org.nddev.ci.artifact_name"] = "legacy";
+    legacyManifest.annotations["org.nddev.ci.archive"] = "tar+gzip";
+    const legacyLayer = legacyManifest.layers[0];
+    legacyLayer.mediaType = ociArchiveLayerMediaType;
+    legacyLayer.digest = legacyArchive.digest;
+    legacyLayer.size = legacyArchive.size;
+    legacyLayer.annotations["org.nddev.ci.archive"] = "tar+gzip";
+    legacyLayer.annotations["org.opencontainers.image.title"] = "legacy.tar.gz";
+    const legacyBytes = Buffer.from(JSON.stringify(legacyManifest));
+    reg.manifests.set(`${packageName(where.repository)}:${artifactTag(301, 1, "legacy")}`, {
+      bytes: legacyBytes, digest: sha(legacyBytes),
+    });
+    for (const topLevelOnly of [false, true]) {
+      const destination = path.join(root, `legacy-${topLevelOnly}`);
+      const result = await pullOciArtifacts({
+        repository: where.repository, sha: where.sha, branch: where.branch,
+        runId: 301, runAttempt: 1, names: ["legacy"], destination, topLevelOnly,
+        token: "fixture-token", registryUrl: reg.url,
+      });
+      if (topLevelOnly) {
+        assert.deepEqual(result.files.map((file) => file.name), ["legacy.tar.gz"]);
+        assert.equal(sha(readFileSync(path.join(destination, "legacy.tar.gz"))), legacyArchive.digest);
+      } else {
+        assert.equal(result.files.length, 136);
+        assert.equal(readFileSync(path.join(destination, longRel), "utf8"), "{\"pax\":true}\n");
+      }
+    }
 
     // Exactly 128 files stays unbundled (per-file layers).
     const smallDir = path.join(work, "exact128");
