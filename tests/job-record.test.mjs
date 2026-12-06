@@ -5,7 +5,9 @@ import path from "node:path";
 import test from "node:test";
 
 import { MAX_DURATION_SECONDS, MAX_FUTURE_SKEW_SECONDS, main, record, sccache } from "../actions/job-record/run.mjs";
-import { runProjectCommand, runnerFailureClassifier, upstreamFailureClassifier } from "../lib/project-command.mjs";
+import { runnerFailureClassifier, upstreamFailureClassifier } from "../lib/project-command.mjs";
+
+import { traceId, rootSpanId, jobSpanId, queueSpanId } from "../lib/trace-identity.mjs";
 
 const base = {
   INPUT_TASK: "short check",
@@ -46,7 +48,7 @@ for (const [status, attribution, result, layer, errorType] of [
   ["failure", { "INPUT_FAILURE-LAYER": "project" }, "failure", "project"],
   ["failure", { "INPUT_FAILURE-LAYER": "library" }, "error", "library", "library-failure"],
   ["failure", { "INPUT_FAILURE-LAYER": "upstream", "INPUT_UPSTREAM-REASON": "github-5xx" }, "error", "upstream", "github-5xx"],
-  ["failure", { "INPUT_FAILURE-LAYER": "project", "INPUT_RUNNER-REASON": "docker-timeout" }, "error", "runner", "docker-timeout"],
+  ["failure", { "INPUT_FAILURE-LAYER": "project", "INPUT_RUNNER-REASON": "docker-timeout" }, "failure", "project"],
   ["cancelled", { "INPUT_FAILURE-LAYER": "library" }, "cancellation"],
   ["timeout", { "INPUT_FAILURE-LAYER": "library" }, "timeout"],
   ["timed_out", {}, "timeout"],
@@ -65,10 +67,29 @@ for (const [status, attribution, result, layer, errorType] of [
 test("the job's numeric GitHub ID joins the record to its job, beside the job's key", () => {
   const document = record({ ...base, "INPUT_CHECK-RUN-ID": "61234567890" });
   assert.equal(document["nddev_ci.job.check_run_id"], "61234567890");
-  assert.equal(document["cicd.pipeline.task.run.id"], "check");
+  assert.equal(document["cicd.pipeline.task.run.id"], "61234567890");
+  assert.equal(document["github.job.id"], "61234567890");
+  assert.equal(document["github.job.name"], "check");
+  assert.equal(document["cicd.pipeline.task.run.url.full"], "https://github.com/owner/project/actions/runs/42/job/61234567890");
+  assert.equal(document["vcs.owner.name"], "owner");
+  assert.equal(document["vcs.repository.name"], "project");
+  assert.equal(document["cicd.worker.id"], "jit01");
+  assert.equal(document["cicd.worker.name"], "jit01");
+  assert.equal(record(base)["cicd.pipeline.task.run.id"], "check");
+  assert.equal(record(base).span_id, undefined);
+  assert.equal(record({...base, GITHUB_RUN_ATTEMPT: ""}).trace_id, undefined);
   assert.equal(Object.hasOwn(record(base), "nddev_ci.job.check_run_id"), false);
   for (const id of ["0", "12a", "-1", "1".repeat(17)])
     assert.throws(() => record({ ...base, "INPUT_CHECK-RUN-ID": id }), /check-run-id/);
+});
+
+test("the job record emits IDs matching the receiver's workflow, job and queue spans", () => {
+  const job = "123";
+  const document = record({...base, "INPUT_CHECK-RUN-ID": job});
+  assert.equal(document.trace_id, traceId(base.GITHUB_RUN_ID, base.GITHUB_RUN_ATTEMPT));
+  assert.equal(document.parent_span_id, rootSpanId(base.GITHUB_RUN_ID, base.GITHUB_RUN_ATTEMPT));
+  assert.equal(document.span_id, jobSpanId(job));
+  assert.equal(document.queue_span_id, queueSpanId(job));
 });
 
 test("duration comes from the start file and compiler-cache counters from sccache", () => {
@@ -93,6 +114,7 @@ test("shared host compiler daemons omit aggregate sccache stats while per-slot w
     chmodSync(wrapper, 0o755);
 
     const perSlot = record({ ...base, RUSTC_WRAPPER: wrapper });
+    assert.equal(perSlot["nddev_ci.sccache.attribution"], "per_slot");
     assert.equal(perSlot["nddev_ci.sccache.requests"], 12);
     assert.equal(perSlot["nddev_ci.sccache.hits"], 10);
     assert.equal(perSlot["nddev_ci.sccache.misses"], 2);
@@ -106,7 +128,10 @@ test("shared host compiler daemons omit aggregate sccache stats while per-slot w
     for (const value of ["1", "true"]) {
       rmSync(marker, { force: true });
       const shared = record({ ...base, RUSTC_WRAPPER: wrapper, SCCACHE_CLIENT_SIDE: value });
-      assert.equal(Object.keys(shared).some((key) => key.startsWith("nddev_ci.sccache.")), false);
+      assert.equal(shared["nddev_ci.sccache.attribution"], "host_shared");
+      assert.equal(shared["nddev_ci.sccache.requests"], undefined);
+      assert.equal(shared["nddev_ci.sccache.hits"], undefined);
+      assert.equal(shared["nddev_ci.sccache.misses"], undefined);
       assert.equal(existsSync(marker), false);
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -120,9 +145,41 @@ test("native ARM64 records identify the actual OS and measured queue time", () =
     assert.equal(document["nddev_ci.queue_seconds"], 1.25);
   }
   assert.equal(record(base)["nddev_ci.queue_seconds"], undefined);
+  assert.equal(record(base)["nddev_ci.sccache.attribution"], "none");
   assert.equal(record({...base, NDDEV_CI_QUEUE_SECONDS: "0"})["nddev_ci.queue_seconds"], 0);
   for (const value of ["-1", "NaN", "Infinity", "1\nOTHER=value"])
     assert.throws(() => record({...base, NDDEV_CI_QUEUE_SECONDS: value}), /NDDEV_CI_QUEUE_SECONDS/);
+});
+
+test("queue file supplies measured wait only when the environment value is unset", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "job-queue-"));
+  try {
+    const queue = path.join(root, "queue");
+    const env = {...base, "INPUT_QUEUE-FILE": queue};
+    assert.equal(record(env)["nddev_ci.queue_seconds"], undefined);
+    writeFileSync(queue, "");
+    assert.equal(record(env)["nddev_ci.queue_seconds"], undefined);
+    writeFileSync(queue, "2.75\n");
+    assert.equal(record(env)["nddev_ci.queue_seconds"], 2.75);
+    assert.equal(record({...env, NDDEV_CI_QUEUE_SECONDS: "0"})["nddev_ci.queue_seconds"], 0);
+    assert.equal(record({...env, NDDEV_CI_QUEUE_SECONDS: ""})["nddev_ci.queue_seconds"], undefined);
+    for (const invalid of ["-1", "Infinity", "1\n2", "9".repeat(400)]) {
+      writeFileSync(queue, invalid);
+      assert.throws(() => record(env), /queue-file/);
+    }
+  } finally { rmSync(root, {recursive: true, force: true}); }
+});
+
+test("BuildKit measurements are numeric, bounded by the observed vertex count and optional", () => {
+  const env = {...base, "INPUT_BUILDKIT-VERTICES": "8", "INPUT_BUILDKIT-CACHED": "0", "INPUT_BUILDKIT-EXPORT-SECONDS": "1.25"};
+  const document = record(env);
+  assert.equal(document["nddev_ci.buildkit.vertices"], 8);
+  assert.equal(document["nddev_ci.buildkit.cached"], 0);
+  assert.equal(document["nddev_ci.buildkit.export_seconds"], 1.25);
+  assert.equal(record(base)["nddev_ci.buildkit.vertices"], undefined);
+  assert.throws(() => record({...env, "INPUT_BUILDKIT-CACHED": "9"}), /cannot exceed/);
+  assert.throws(() => record({...env, "INPUT_BUILDKIT-VERTICES": "1.25"}), /integer count/);
+  assert.throws(() => record({...env, "INPUT_BUILDKIT-EXPORT-SECONDS": "-1"}), /nonnegative/);
 });
 
 test("the record reaches the runner's telemetry file only by an absolute regular path", () => {
@@ -175,15 +232,15 @@ test("a failed job names its failure layer and always records a bounded failure 
     assert.throws(() => record({ ...failed, "INPUT_FAILURE-REASON": invalid }), /failure-reason/);
 });
 
-test("a fixed runner reason overrides layer and reason only for a failed job", () => {
+test("a fixed runner reason overrides library attribution, never project attribution", () => {
   const source = {
     "INPUT_FAILURE-LAYER": "project",
     "INPUT_FAILURE-REASON": "project-command-failed",
     "INPUT_RUNNER-REASON": "docker-timeout",
   };
   const failed = record({ ...base, ...source, INPUT_STATUS: "failure" });
-  assert.equal(failed["nddev_ci.failure.layer"], "runner");
-  assert.equal(failed["nddev_ci.failure.reason"], "docker-timeout");
+  assert.equal(failed["nddev_ci.failure.layer"], "project");
+  assert.equal(failed["nddev_ci.failure.reason"], "project-command-failed");
   assert.equal(record({ ...base, INPUT_STATUS: "failure", "INPUT_FAILURE-LAYER": "library",
     "INPUT_RUNNER-REASON": "docker-unavailable" })["nddev_ci.failure.layer"], "runner");
   assert.equal(record({ ...base, INPUT_STATUS: "failure", "INPUT_RUNNER-REASON": "disk-quota-exceeded" })[
@@ -304,13 +361,13 @@ test("upstream failure layer and bounded upstream-reason classify GitHub and GHC
     "INPUT_FAILURE-REASON": "project-command-failed",
     "INPUT_UPSTREAM-REASON": "github-5xx",
   });
-  assert.equal(attributed["nddev_ci.failure.layer"], "upstream");
-  assert.equal(attributed["nddev_ci.failure.reason"], "github-5xx");
+  assert.equal(attributed["nddev_ci.failure.layer"], "project");
+  assert.equal(attributed["nddev_ci.failure.reason"], "project-command-failed");
 
   // Runner-host failure keeps precedence over upstream failure.
   const runnerWins = record({
     ...failed,
-    "INPUT_FAILURE-LAYER": "project",
+    "INPUT_FAILURE-LAYER": "library",
     "INPUT_RUNNER-REASON": "network-unavailable",
     "INPUT_UPSTREAM-REASON": "github-5xx",
   });
@@ -342,27 +399,5 @@ test("upstream failure layer and bounded upstream-reason classify GitHub and GHC
     ["test github_500_retry ... FAILED", ""],
   ]) {
     assert.equal(classify(line), expected, line);
-  }
-});
-
-test("runProjectCommand emits upstream-reason on failure and lets runner-reason take precedence", async () => {
-  const root = mkdtempSync(path.join(tmpdir(), "project-cmd-upstream-"));
-  try {
-    for (const [name, script, exitCode, expected] of [
-      ["upstream", 'console.error("GitHub read returned HTTP 500"); process.exit(1);', 1, "upstream-reason=github-5xx\n"],
-      ["runner", 'console.error("GitHub read returned HTTP 500"); console.error("write /srv/ci/layer: Disk quota exceeded"); process.exit(1);', 1, "runner-reason=disk-quota-exceeded\n"],
-      ["success", 'console.error("GitHub read returned HTTP 500"); process.exit(0);', 0, null],
-    ]) {
-      const out = path.join(root, `${name}.out`);
-      const code = await runProjectCommand(process.execPath, ["-e", script], {
-        environment: { ...process.env, RUNNER_ENVIRONMENT: "self-hosted" },
-        output: out,
-      });
-      assert.equal(code, exitCode, name);
-      if (expected === null) assert.equal(existsSync(out), false, name);
-      else assert.equal(readFileSync(out, "utf8"), expected, name);
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
   }
 });

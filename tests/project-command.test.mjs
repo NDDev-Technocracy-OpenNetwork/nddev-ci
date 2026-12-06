@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -17,22 +17,20 @@ test("runProjectCommand isolates child stdin as closed EOF and preserves stdout,
     ].join(" ");
     const code = await runProjectCommand(process.execPath, ["-e", probeScript], {
       cwd: root,
-      environment: { ...process.env, RUNNER_ENVIRONMENT: "github-hosted" },
-      output,
+      environment: { ...process.env, RUNNER_ENVIRONMENT: "github-hosted", GITHUB_OUTPUT: output },
     });
     assert.equal(code, 0);
 
     const failCode = await runProjectCommand(
       process.execPath,
-      ["-e", "process.stderr.write('GitHub read returned HTTP 503\\n'); process.exit(23);"],
+      ["-e", "process.stdout.write('Disk quota exceeded\\n'); process.stderr.write('GitHub read returned HTTP 503\\n'); process.exit(23);"],
       {
         cwd: root,
-        environment: { ...process.env, RUNNER_ENVIRONMENT: "self-hosted" },
-        output,
+        environment: { ...process.env, RUNNER_ENVIRONMENT: "self-hosted", GITHUB_OUTPUT: output },
       },
     );
     assert.equal(failCode, 23);
-    assert.equal(readFileSync(output, "utf8"), "upstream-reason=github-5xx\n");
+    assert.equal(existsSync(output), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

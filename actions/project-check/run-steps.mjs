@@ -2,14 +2,12 @@ import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { StringDecoder } from "node:string_decoder";
 import { pathToFileURL } from "node:url";
-import { runProjectCommand, runnerFailureClassifier, upstreamFailureClassifier } from "../../lib/project-command.mjs";
+import { runProjectCommand } from "../../lib/project-command.mjs";
 import { parseJsonSafe, sanitizeProjectEnv } from "../../lib/step-receipts.mjs";
 import { fullPrCheck } from "../../lib/pr-check.mjs";
 
 function runBufferedJust(argv, { cwd, environment, label, tempRoot, index }) {
-  const selfHosted = environment.RUNNER_ENVIRONMENT === "self-hosted";
   const partDir = path.join(tempRoot, `part-${index}`);
   const partTmp = path.join(partDir, "tmp");
   const logFile = path.join(partDir, "output.log");
@@ -18,40 +16,15 @@ function runBufferedJust(argv, { cwd, environment, label, tempRoot, index }) {
   return new Promise((resolve, reject) => {
     const out = createWriteStream(logFile);
     const child = spawn("just", argv, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
-    const classifyRunner = selfHosted ? runnerFailureClassifier(env) : null;
-    const classifyUpstream = upstreamFailureClassifier();
-    let runnerReason = "";
-    let upstreamReason = "";
-    const inspect = (text) => {
-      if (classifyRunner) runnerReason = classifyRunner(text) || runnerReason;
-      upstreamReason = classifyUpstream(text) || upstreamReason;
-    };
-    const tap = (stream) => {
-      const decoder = new StringDecoder("utf8");
-      let partial = "";
-      stream.on("data", (chunk) => {
-        out.write(chunk);
-        const lines = (partial + decoder.write(chunk)).split("\n");
-        partial = lines.pop().slice(-8192);
-        for (const line of lines) {
-          inspect(line.replace(/\x1b\[[\d;]*m/g, "").slice(-8192));
-        }
-      });
-      stream.on("end", () => {
-        if (partial) {
-          inspect((partial + decoder.end()).replace(/\x1b\[[\d;]*m/g, "").slice(-8192));
-        }
-      });
-    };
-    tap(child.stdout);
-    tap(child.stderr);
+    child.stdout.on("data", (chunk) => out.write(chunk));
+    child.stderr.on("data", (chunk) => out.write(chunk));
     child.on("error", (error) => {
       out.end(() => reject(error));
     });
     child.on("close", (code, signal) => {
       out.end(() => {
         const status = code ?? (signal ? 128 : 1);
-        resolve({ index, label, argv, status, reason: runnerReason, upstreamReason, logFile, partDir });
+        resolve({ index, label, argv, status, logFile, partDir });
       });
     });
   });
@@ -83,15 +56,14 @@ function logSkipped(step) {
 }
 
 async function runFallback(environment, cleanEnv, cwd) {
-  const output = environment.GITHUB_OUTPUT || "";
   if (environment.SETUP === "true") {
-    const code = await runProjectCommand("just", ["setup"], { cwd, environment: cleanEnv, output });
+    const code = await runProjectCommand("just", ["setup"], { cwd, environment: cleanEnv });
     if (code !== 0) return code;
   }
   const hasExplicitPart = Boolean(environment.PART && environment.PART !== "[]");
   if ((environment.EVENT === "pull_request" && !fullPrCheck(environment.PART)) ||
       (environment.EVENT === "merge_group" && !hasExplicitPart)) {
-    const checkCode = await runProjectCommand("just", ["check"], { cwd, environment: cleanEnv, output });
+    const checkCode = await runProjectCommand("just", ["check"], { cwd, environment: cleanEnv });
     if (checkCode !== 0) return checkCode;
     const dumped = spawnSync("just", ["--dump", "--dump-format", "json"], {
       cwd, env: cleanEnv, encoding: "utf8", maxBuffer: 64 << 20,
@@ -102,7 +74,7 @@ async function runFallback(environment, cleanEnv, cwd) {
     }
     const parsed = JSON.parse(dumped.stdout);
     const hasTest = Object.hasOwn(parsed.recipes || {}, "test") || Object.hasOwn(parsed.aliases || {}, "test");
-    if (hasTest) return runProjectCommand("just", ["test"], { cwd, environment: cleanEnv, output });
+    if (hasTest) return runProjectCommand("just", ["test"], { cwd, environment: cleanEnv });
     console.log("This repository declares no test recipe.");
     return 0;
   }
@@ -111,14 +83,13 @@ async function runFallback(environment, cleanEnv, cwd) {
     const parsed = JSON.parse(environment.PART);
     if (Array.isArray(parsed) && parsed.length > 0) argv = parsed.map(String);
   }
-  return runProjectCommand("just", argv, { cwd, environment: cleanEnv, output });
+  return runProjectCommand("just", argv, { cwd, environment: cleanEnv });
 }
 
 export async function runSteps(environment = process.env, cwd = process.cwd()) {
   const cleanEnv = sanitizeProjectEnv(environment);
   const planFile = environment.RECEIPT_PLAN || "";
   const resultsFile = environment.RECEIPT_RESULTS || "";
-  const output = environment.GITHUB_OUTPUT || "";
 
   if (!planFile || !existsSync(planFile)) {
     return runFallback(environment, cleanEnv, cwd);
@@ -135,7 +106,7 @@ export async function runSteps(environment = process.env, cwd = process.cwd()) {
   }
 
   if (environment.SETUP === "true") {
-    const setupCode = await runProjectCommand("just", ["setup"], { cwd, environment: cleanEnv, output });
+    const setupCode = await runProjectCommand("just", ["setup"], { cwd, environment: cleanEnv });
     if (setupCode !== 0) return setupCode;
   }
 
@@ -176,25 +147,15 @@ export async function runSteps(environment = process.env, cwd = process.cwd()) {
             ),
           );
           let firstFailure = 0;
-          let runnerReason = "";
-          let upstreamReason = "";
           for (const result of settled) {
             if (result.status === 0) {
               if (resultsFile) appendFileSync(resultsFile, `${result.index}\n`);
             } else {
               if (resultsFile) appendFileSync(resultsFile, `failed:${result.index}:${result.status}\n`);
               if (firstFailure === 0) firstFailure = result.status;
-              if (!runnerReason && result.reason) runnerReason = result.reason;
-              if (!upstreamReason && result.upstreamReason) upstreamReason = result.upstreamReason;
             }
           }
-          if (firstFailure !== 0) {
-            if (output) {
-              if (runnerReason) appendFileSync(output, `runner-reason=${runnerReason}\n`);
-              else if (upstreamReason) appendFileSync(output, `upstream-reason=${upstreamReason}\n`);
-            }
-            return firstFailure;
-          }
+          if (firstFailure !== 0) return firstFailure;
         } finally {
           rmSync(tempRoot, { recursive: true, force: true });
         }
@@ -204,7 +165,7 @@ export async function runSteps(environment = process.env, cwd = process.cwd()) {
     }
 
     const argv = step.argv.map(String);
-    const code = await runProjectCommand("just", argv, { cwd, environment: cleanEnv, output });
+    const code = await runProjectCommand("just", argv, { cwd, environment: cleanEnv });
     if (code === 0) {
       if (resultsFile) appendFileSync(resultsFile, `${i}\n`);
     } else {

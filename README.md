@@ -592,7 +592,8 @@ tree (`HEAD^{tree}`) already passed `just check` and `just test` in its pull req
   from a completed, successful PR run of the pinned workflow. The signed receipt must match the
   exact Git tree and base. A cache miss, missing permission or failed GitHub lookup runs the
   check normally.
-  Public repositories and checks on GitHub-hosted runners always run fresh.
+  Public repositories and checks on GitHub-hosted runners always run fresh and report a
+  `no-gateway` receipt bypass.
 - **Bypass and canary verification.** Reuse is bypassed unconditionally (executing fresh while
   keeping dependency and compiler caches) on release refs (`main`, tags, `release/*`), when
   required `reports` or whole-job `artifact` outputs are declared, on dirty checkouts, when the
@@ -693,6 +694,14 @@ use `provenance.yml`; private repositories use release verification.
 [job-record](actions/job-record/action.yml) ends each job with a summary and one
 structured `nddev_ci.job.completed` line: source commit, workflow, result, actual
 OS/architecture, duration and available compiler-cache counters under `nddev_ci.sccache.*`.
+The CI/CD fields follow OpenTelemetry semantic conventions 1.45.0 RC. The numeric GitHub
+check-run ID identifies the task run and its URL; the workflow job key is the ID fallback.
+Deterministic trace and span IDs match the GitHub receiver's check-run-ID scheme when the
+required identifiers are available. The record names the worker and repository owner separately.
+Compiler-cache attribution is `per_slot` when per-slot counters are measured, `host_shared`
+when a shared daemon is configured (no per-job counters), or `none` when no counters are available.
+The image workflow records distinct BuildKit vertex and cached-vertex counts and summed remote
+cache export seconds from the first solve's exact Buildx history, when available.
 Missing, unreadable, future or stale start timestamps leave duration unknown instead of emitting
 corrupt deltas, and missing measured queue time remains unknown.
 
@@ -701,13 +710,16 @@ or `timeout` when the action receives `timeout` or `timed_out`. The GitHub Actio
 context supplies `success`, `failure` or `cancelled`. A failed job records `failure` for its own
 commands or named reports (`project`), or when attribution is missing. It records `error` when
 a library step fails (`library`), a declared runner resource fails (`runner`), or an exhausted
-external service error stops the job (`upstream`).
+external service error stops the job (`upstream`). Project command stdout and stderr do not
+change the failure layer, including when a project prints a network or runner error.
 
 Failed jobs keep `nddev_ci.failure.layer` when attribution is available and always record a bounded
 `nddev_ci.failure.reason` code without raw log text or secrets. For `error`, `error.type` also
 carries that code. The record message and job summary use the resolved result.
 The runner can
-provide `NDDEV_CI_QUEUE_SECONDS` and `NDDEV_CI_TELEMETRY_FILE`; hosted jobs keep the
+provide `NDDEV_CI_QUEUE_SECONDS` and `NDDEV_CI_TELEMETRY_FILE`. When the queue variable
+is unset, the record reads the optional `queue-file` (default `runner.temp/nddev-ci-queue-seconds`);
+prepare initializes it empty so missing measurements remain unknown. Hosted jobs keep the
 record in the job log. The execution controller owns the SDK, device and generation
 provenance added at collection. [telemetry](actions/telemetry/action.yml) disables
 outside telemetry in every job.

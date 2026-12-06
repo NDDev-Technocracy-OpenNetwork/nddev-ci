@@ -6,6 +6,20 @@ description: >-
   failure when the project's command or its reports failed and error when a step of the library
   did.
 inputs:
+  # jscpd:ignore-start -- shared job-record measurement inputs
+  queue-file:
+    description: A file holding measured runner wait in seconds; empty leaves queue time unknown.
+    default: ${{ runner.temp }}/nddev-ci-queue-seconds
+  buildkit-vertices:
+    description: Number of distinct BuildKit vertices observed for the build.
+    default: ''
+  buildkit-cached:
+    description: Number of those vertices reported as cached.
+    default: ''
+  buildkit-export-seconds:
+    description: Measured remote cache export duration in seconds, when available.
+    default: ''
+  # jscpd:ignore-end
   status:
     description: The job's status before this action, normally job.status.
     required: true
@@ -173,3 +187,7 @@ runs:
         upstream-reason: ${{ inputs.upstream-reason || steps.artifact-oci.outputs.upstream-reason }}
         check-run-id: ${{ inputs.check-run-id }}
         started-file: ${{ runner.temp }}/nddev-ci-started
+        queue-file: ${{ inputs.queue-file }}
+        buildkit-vertices: ${{ inputs.buildkit-vertices }}
+        buildkit-cached: ${{ inputs.buildkit-cached }}
+        buildkit-export-seconds: ${{ inputs.buildkit-export-seconds }}
