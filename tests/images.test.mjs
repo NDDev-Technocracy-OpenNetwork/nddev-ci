@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import {fileURLToPath} from "node:url";
 import {runInNewContext} from "node:vm";
-import {admit, buildCache, initialize, produce, requireStore} from "../lib/images.mjs";
+import {admit, buildCache, cacheExportStatus, initialize, produce, requireStore} from "../lib/images.mjs";
 
 const plan = () => ({schema: 1, output: "dist/images", images: [
   {name: "application", dockerfile: "Dockerfile", context: ".", platform: "linux/amd64", public_build_args: {}},
@@ -197,7 +197,7 @@ test("shared manifests follow the repository, image, platform, target and ref ac
     assert.equal(from.length, 2);
     assert.equal(
       to,
-      from[0] + ",mode=max,compression=zstd,compression-level=3,force-compression=true,touch_refresh=72h,ignore-error=true",
+      from[0] + ",mode=max,compression=zstd,compression-level=3,touch_refresh=72h,upload_parallelism=12,ignore-error=true",
     );
     assert.match(from[0], /^type=s3,region=auto,use_path_style=true,prefix=buildkit\//);
     assert.equal(buildCache(image, {...env, RUNNER_NAME: "another-slot"}).to, to);
@@ -215,18 +215,91 @@ test("shared manifests follow the repository, image, platform, target and ref ac
   } finally { rmSync(root, {recursive: true, force: true}); }
 });
 
-test("image workflow exports zstd OCI archive for trace checks and pushes zstd OCI layers", () => {
+test("image workflow exports the cache once and gates the registry solve on trace inspection", () => {
   const source = readFileSync(new URL("../.github/workflows/image.yml", import.meta.url), "utf8");
-  const outputsLine = source.match(/outputs: >-\n\s+\$\{\{ (.+) \}\}/)?.[1];
-  assert.ok(outputsLine, "image.yml outputs expression exists");
-  const evaluate = (github, inputs, runner) => runInNewContext(outputsLine, {github, inputs, runner});
+  const first = source.split("id: export\n")[1].split("      - name:")[0];
+  const second = source.split("id: build\n")[1].split("      - name:")[0];
+  const expression = (text, key) => text.match(new RegExp(key + ": (?:>-\\n\\s+)?\\$\\{\\{ (.+) \\}\\}"))?.[1];
+  const normalize = (expr) => expr.replaceAll("inputs.check-artifact-traces", 'inputs["check-artifact-traces"]');
   const zstdRegistry = "type=registry,oci-mediatypes=true,compression=zstd,compression-level=3,force-compression=true";
-  assert.equal(evaluate({event_name: "push"}, {push: true}, {environment: "self-hosted"}), zstdRegistry);
-  assert.equal(evaluate({event_name: "push"}, {push: true}, {environment: "github-hosted"}), zstdRegistry);
-  assert.equal(evaluate({event_name: "pull_request"}, {push: true}, {environment: "self-hosted"}), "type=cacheonly");
-  assert.equal(evaluate({event_name: "push"}, {push: false}, {environment: "self-hosted"}), "type=cacheonly");
-  assert.equal(evaluate({event_name: "pull_request"}, {push: true}, {environment: "github-hosted"}), "");
-  assert.match(source, /type=oci,dest=\$\{RUNNER_TEMP\}\/nddev-ci-image\.oci\.tar,compression=zstd,compression-level=3,force-compression=true/);
+  const zstdTrace = "type=oci,dest=/tmp/nddev-ci-image.oci.tar,compression=zstd,compression-level=3";
+  const format = (template, value) => template.replace("{0}", value);
+  assert.equal((source.match(/^\s+cache-to:/gm) ?? []).length, 1);
+  assert.match(first, /type=gha,mode=max,compression=zstd,compression-level=3,ignore-error=true,scope=image-\{0\}/);
+  assert.match(second, /push: true/);
+  assert.ok(second.includes("outputs: " + zstdRegistry));
+  assert.doesNotMatch(second, /cache-(?:from|to):/);
+  const buildInputs = (block) => block.split("\n").filter((line) =>
+    /^          (?:context|file|target|builder|build-args|network|allow|platforms|tags|labels|provenance|sbom):/.test(line) ||
+    /^            (?:\$\{\{ (?:inputs\.build-args|steps\.builder\.outputs\.arguments)|org\.opencontainers\.image\.)/.test(line));
+  assert.deepEqual(buildInputs(first), buildInputs(second));
+  assert.ok(source.indexOf("id: export") < source.indexOf("id: traces"));
+  assert.ok(source.indexOf("id: traces") < source.indexOf("id: build\n"));
   assert.match(source, /uses: \$\/actions\/artifact-traces/);
-  assert.match(source, /type=gha,mode=max,compression=zstd,compression-level=3,force-compression=true,scope=image-\{0\}/);
+  assert.doesNotMatch(second, /always\(\)|failure\(\)|continue-on-error/);
+  const secondIf = normalize(second.match(/if: (.+)/)[1]);
+  for (const environment of ["self-hosted", "github-hosted"]) {
+    for (const event_name of ["pull_request", "push"]) {
+      for (const traces of [false, true]) {
+        for (const push of [false, true]) {
+          const publishing = event_name !== "pull_request" && push;
+          const context = {github: {event_name}, inputs: {push, "check-artifact-traces": traces}, runner: {environment, temp: "/tmp"}, format};
+          const evaluate = (key) => runInNewContext(normalize(expression(first, key)), context);
+          assert.equal(evaluate("push"), !traces && publishing);
+          assert.equal(evaluate("outputs"), traces ? zstdTrace : publishing ? zstdRegistry : environment === "self-hosted" ? "type=cacheonly" : "");
+          assert.equal(runInNewContext(secondIf, context), traces && publishing);
+        }
+      }
+    }
+  }
+});
+
+test("ignored cache failures are reported from exporter vertices rather than unrelated build errors", async () => {
+  const progress = (name, fields = {}) => JSON.stringify({vertexes: [{name, ...fields}]});
+  const completed = {completed: "2026-01-01T00:00:00Z"};
+  for (const name of ["exporting cache to Amazon S3", "exporting to GitHub Actions Cache"]) {
+    assert.equal(await cacheExportStatus([progress(name), progress(name, completed)]), "false");
+    assert.equal(await cacheExportStatus([progress(name), progress(name, {...completed, error: "connection refused"})]), "true");
+    assert.equal(await cacheExportStatus([progress(name, {error: "failed"}), progress(name, completed)]), "true");
+  }
+  assert.equal(await cacheExportStatus([
+    progress("importing cache manifest", {error: "missing"}),
+    progress("[stage 1/2] RUN build", {error: "failed"}),
+    JSON.stringify({logs: [{data: "exporting cache to Amazon S3 ERROR"}]}),
+    "unrelated diagnostic",
+  ]), "unknown");
+  assert.equal(await cacheExportStatus([progress("exporting cache to Amazon S3")]), "unknown");
+});
+
+test("cache diagnostics scope history to the exact build and write a structured result", {skip: process.platform === "win32"}, (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "cache-diagnostics-"));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  const entry = fileURLToPath(new URL("../lib/images.mjs", import.meta.url));
+  const output = path.join(root, "output"), summary = path.join(root, "summary"), calls = path.join(root, "calls");
+  writeFileSync(path.join(root, "docker"), '#!/bin/sh\nprintf "%s\\n" "$@" > "$CALLS"\nprintf "%s\\n" "$PROGRESS" >&2\nexit "$RESULT"\n', {mode: 0o700});
+  const env = {PATH: root + path.delimiter + process.env.PATH, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary,
+    BUILDER: "fixture", BUILD_METADATA: JSON.stringify({"buildx.build.ref": "fixture/node/abc123"}),
+    CACHE_CONFIGURED: "true", CALLS: calls, RESULT: "0", PROGRESS: JSON.stringify({vertexes: [
+      {name: "exporting cache to Amazon S3", error: "private endpoint details"},
+    ]})};
+  const run = (overrides = {}) => {
+    for (const file of [output, summary]) writeFileSync(file, "");
+    const stdout = execFileSync(process.execPath, [entry, "cache-diagnostics"], {env: {...env, ...overrides}, encoding: "utf8"});
+    return {stdout, output: readFileSync(output, "utf8"), summary: readFileSync(summary, "utf8")};
+  };
+  const failed = run();
+  assert.equal(failed.output, "cache-export-failed=true\n");
+  assert.match(failed.stdout, /::warning::cache-export-failed:/);
+  assert.match(failed.summary, /cache-export-failed:/);
+  assert.doesNotMatch(failed.stdout + failed.summary, /private endpoint details/);
+  assert.equal(readFileSync(calls, "utf8"), "buildx\nhistory\nlogs\n--builder\nfixture\n--progress\nrawjson\n--\nabc123\n");
+  assert.equal(run({CACHE_CONFIGURED: "false"}).output, "cache-export-failed=false\n");
+  assert.equal(run({PROGRESS: JSON.stringify({vertexes: [
+    {name: "exporting to GitHub Actions Cache", completed: "2026-01-01T00:00:00Z"},
+  ]})}).output, "cache-export-failed=false\n");
+  for (const overrides of [{BUILD_METADATA: "{}"}, {RESULT: "1"}, {PROGRESS: "{}"}]) {
+    const result = run(overrides);
+    assert.equal(result.output, "cache-export-failed=unknown\n");
+    assert.match(result.stdout + result.summary, /cache-export-diagnostics-unavailable/);
+  }
 });
