@@ -22,6 +22,20 @@ function writeOutputs(file, entries) {
 }
 
 export async function main(environment = process.env) {
+  const retryCounts = {};
+  try {
+    return await transfer(environment, retryCounts);
+  } finally {
+    const total = Object.values(retryCounts).reduce((sum, count) => sum + count, 0);
+    writeOutputs(environment.GITHUB_OUTPUT, { "retry-count": total, "retry-counts": JSON.stringify(retryCounts) });
+    if (environment.GITHUB_STEP_SUMMARY) {
+      const details = Object.entries(retryCounts).map(([cause, count]) => `- ${cause}: ${count}`);
+      appendFileSync(environment.GITHUB_STEP_SUMMARY, [`OCI registry retries: ${total}`, ...details, "", ""].join("\n"));
+    }
+  }
+}
+
+async function transfer(environment, retryCounts) {
   const input = (name) => (environment[`INPUT_${name.toUpperCase()}`] ?? "").trim();
   const mode = input("mode") || "push";
   const name = input("name");
@@ -53,6 +67,7 @@ export async function main(environment = process.env) {
       token,
       actor,
       registryUrl,
+      retryCounts,
     });
     writeOutputs(outputFile, { digest: result.digest, reference: result.reference, part: input("part") });
     console.log(
@@ -75,7 +90,7 @@ export async function main(environment = process.env) {
     writeOutputs(outputFile, { part: input("part") });
     console.log(
       result.bundled
-        ? `Validated OCI artifact ${name} (${result.files.length} files, will bundle as ${name}.tar.gz).`
+        ? `Validated OCI artifact ${name} (${result.files.length} files, will bundle as ${name}.tar.zst).`
         : `Validated OCI artifact ${name} (${result.files.length} files).`,
     );
     return result;
@@ -92,6 +107,7 @@ export async function main(environment = process.env) {
       token,
       actor,
       registryUrl,
+      retryCounts,
       retryReads: true,
     });
     writeOutputs(outputFile, { digest: result.digest, reference: result.reference, part: result.part });
@@ -126,6 +142,7 @@ export async function main(environment = process.env) {
       token,
       actor,
       registryUrl,
+      retryCounts,
       retryReads: true,
     });
     const first = result.artifacts[0];

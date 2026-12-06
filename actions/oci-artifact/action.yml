@@ -33,6 +33,10 @@ outputs:
     description: Full-check part label recorded in the manifest, if any.
   directory:
     description: Directory holding verified pulled files.
+  retry-count:
+    description: Total registry retries, including retries before failure.
+  retry-counts:
+    description: JSON object with retry counts by registry operation.
   failure-reason:
     description: Short plain reason code when artifact transfer fails.
   upstream-reason:
