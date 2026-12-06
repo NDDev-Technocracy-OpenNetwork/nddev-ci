@@ -71,9 +71,11 @@ test("findUvLockfiles finds tracked uv.lock files with sibling pyproject.toml", 
 test("warmUvCaches serves locked wheels from the registry and short-circuits warm slots", async (t) => {
   const root = mkdtempSync(path.join(tmpdir(), "uv-warm-e2e-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const cacheDir = path.join(root, "uv-cache");
+  const cacheParent = path.join(root, "cache-volume");
+  const cacheDir = path.join(cacheParent, "uv-cache");
+  const runnerTemp = path.join(root, "runner-temp");
   const binDir = path.join(root, "bin");
-  mkdirSync(cacheDir, { recursive: true });
+  mkdirSync(runnerTemp, { recursive: true });
   mkdirSync(binDir, { recursive: true });
   mkdirSync(path.join(root, "repo", "python"), { recursive: true });
   writeFileSync(path.join(root, "repo", "python", "pyproject.toml"), '[project]\nname = "demo"\nversion = "0.1.0"\n');
@@ -97,6 +99,7 @@ test("warmUvCaches serves locked wheels from the registry and short-circuits war
     '}',
     'if (args[0] === "venv") {',
     '  const dir = args[args.length - 1];',
+    '  fs.appendFileSync(process.env.VENV_LOG, dir + "\\n");',
     '  const sub = process.platform === "win32" ? "Scripts" : "bin";',
     '  fs.mkdirSync(path.join(dir, sub), { recursive: true });',
     '  fs.writeFileSync(path.join(dir, sub, process.platform === "win32" ? "python.exe" : "python"), "");',
@@ -105,7 +108,8 @@ test("warmUvCaches serves locked wheels from the registry and short-circuits war
     'if (args.includes("pip") && args.includes("sync")) {',
     '  const pylock = fs.readFileSync(args[args.length - 1], "utf8");',
     '  if (!pylock.includes("/pypi-files/packages/ab/cd/demo_pkg-1.0.0-py3-none-any.whl")) process.exit(2);',
-    '  fs.mkdirSync(path.join(process.env.UV_CACHE_DIR, "archive-v0"), { recursive: true });',
+    '  if (process.env.FAIL_SYNC === "1") process.exit(3);',
+    '  fs.mkdirSync(process.env.UV_CACHE_DIR, { recursive: true });',
     '  process.exit(0);',
     '}',
   ].join("\n");
@@ -120,14 +124,31 @@ test("warmUvCaches serves locked wheels from the registry and short-circuits war
     ...process.env,
     GITHUB_WORKSPACE: path.join(root, "repo"),
     UV_CACHE_DIR: cacheDir,
-    RUNNER_TEMP: root,
+    RUNNER_TEMP: runnerTemp,
+    VENV_LOG: path.join(root, "venv.log"),
     NDDEV_CI_ARTIFACT_REGISTRY: `http://127.0.0.1:${port}`,
   };
   const uvCmd = [process.execPath, fakeUv];
   const messages = [];
+  assert.deepEqual(warmUvCaches({ ...env, UV_CACHE_DIR: "" }, (msg) => messages.push(msg), uvCmd),
+    { warmed: 0, skippedWarm: 0, failed: 0 });
+  assert.ok(!existsSync(cacheParent));
+  assert.ok(!existsSync(callsLog));
+
+  const assertScratchClean = () => {
+    const venvs = readFileSync(env.VENV_LOG, "utf8").trim().split("\n");
+    for (const venv of venvs) {
+      const scratch = path.dirname(venv);
+      assert.equal(path.dirname(scratch), cacheParent);
+      assert.match(path.basename(scratch), /^nddev-uv-warm-/);
+      assert.ok(!existsSync(scratch));
+    }
+  };
+
   const first = warmUvCaches(env, (msg) => messages.push(msg), uvCmd);
   assert.deepEqual(first, { warmed: 1, skippedWarm: 0, failed: 0 });
   assert.ok(existsSync(path.join(cacheDir, ".nddev-warmed")));
+  assertScratchClean();
   const callsAfterFirst = readFileSync(callsLog, "utf8").trim().split("\n");
   assert.equal(callsAfterFirst.filter((line) => line.startsWith("export")).length, 1);
 
@@ -135,4 +156,14 @@ test("warmUvCaches serves locked wheels from the registry and short-circuits war
   assert.deepEqual(second, { warmed: 0, skippedWarm: 1, failed: 0 });
   const callsAfterSecond = readFileSync(callsLog, "utf8").trim().split("\n");
   assert.equal(callsAfterSecond.filter((line) => line.startsWith("export")).length, 1);
+
+  // A clean cache must warm again, and a failed sync must not leave its scratch or marker.
+  rmSync(cacheDir, { recursive: true, force: true });
+  const failed = warmUvCaches({ ...env, FAIL_SYNC: "1" }, (msg) => messages.push(msg), uvCmd);
+  assert.deepEqual(failed, { warmed: 0, skippedWarm: 0, failed: 1 });
+  assertScratchClean();
+  assert.ok(!existsSync(path.join(cacheDir, ".nddev-warmed")));
+  assert.deepEqual(warmUvCaches(env, (msg) => messages.push(msg), uvCmd),
+    { warmed: 1, skippedWarm: 0, failed: 0 });
+  assertScratchClean();
 });
