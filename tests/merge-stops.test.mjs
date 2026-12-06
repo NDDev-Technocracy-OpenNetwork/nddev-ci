@@ -190,7 +190,9 @@ async function startFixtureWorker(env, worker) {
   return state;
 }
 
-test("background stops overlap project work and join their separate outputs", async () => {
+const linuxBackground = { skip: process.platform !== "linux" && "inline stops use Linux process groups" };
+
+test("background stops overlap project work and join their separate outputs", linuxBackground, async () => {
   const root = mkdtempSync(path.join(tmpdir(), "background-stops-"));
   try {
     const worker = path.join(root, "worker.mjs");
@@ -220,7 +222,7 @@ test("background stops overlap project work and join their separate outputs", as
   }
 });
 
-test("joining cancelled background stops stops the process group and removes its worktree", async () => {
+test("joining cancelled background stops stops the process group and removes its worktree", linuxBackground, async () => {
   const root = mkdtempSync(path.join(tmpdir(), "background-stops-cancel-"));
   try {
     const workspace = path.join(root, "repo");

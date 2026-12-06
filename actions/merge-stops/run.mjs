@@ -461,8 +461,8 @@ function signalGroup(pid, signal) {
 }
 
 export function startInlineStops(environment = process.env, worker = fileURLToPath(import.meta.url)) {
-  if (environment.MERGE_STOPS_ISOLATED_WORKTREE !== "true") {
-    throw new Error("Background merge stops require an isolated worktree.");
+  if (process.platform !== "linux" || environment.MERGE_STOPS_ISOLATED_WORKTREE !== "true") {
+    throw new Error("Background merge stops require a Linux runner and an isolated worktree.");
   }
   const state = mkdtempSync(path.join(environment.RUNNER_TEMP, statePrefix));
   const log = openSync(path.join(state, "log"), "w");
