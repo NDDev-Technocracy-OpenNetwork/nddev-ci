@@ -52,7 +52,9 @@ export function main(environment = process.env) {
   if (!mirror) return;
 
   const workspace = realpathSync(environment.GITHUB_WORKSPACE);
-  const file = realpathSync(path.resolve(workspace, environment["INPUT_WORKING-DIRECTORY"] || ".", "gradle/wrapper/gradle-wrapper.properties"));
+  const wrapper = path.resolve(workspace, environment["INPUT_WORKING-DIRECTORY"] || ".", "gradle/wrapper/gradle-wrapper.properties");
+  if (!existsSync(wrapper)) return;
+  const file = realpathSync(wrapper);
   if (!inside(workspace, file))
     throw new ActionError("The Gradle Wrapper must be inside the checkout.");
   const before = readFileSync(file, "utf8");
