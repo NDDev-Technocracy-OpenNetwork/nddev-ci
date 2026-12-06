@@ -551,22 +551,6 @@ jobs:
           tool-assets: ${{ inputs.tool-assets }}
           # jscpd:ignore-end
 
-      - name: Inline merge stops
-        id: inline-stops
-        if: >-
-          (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
-          inputs.inline-merge-stops && inputs.sparse-checkout == '' &&
-          inputs.runner != 'nddev-macos' && inputs.runner != 'nddev-windows' &&
-          inputs['runner-profile'] != 'macos-arm64' && inputs['runner-profile'] != 'windows-x64' &&
-          runner.os == 'Linux'
-        uses: $/actions/merge-stops
-        with:
-          openapi-schema: ${{ inputs.openapi-schema }}
-          isolated-worktree: 'true'
-          new-clones: ${{ inputs.new-clones }}
-          upstream-branch: ${{ inputs.upstream-branch }}
-          tool-pins: ${{ inputs.tool-pins }}
-
       - name: Check technology registry
         id: registry-check
         if: >-
@@ -581,6 +565,36 @@ jobs:
           base: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.before }}
           block: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
 
+      - name: Warm hosted merge-stop tools
+        id: warm-stops
+        if: >-
+          runner.environment == 'github-hosted' && runner.os == 'Linux' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+        uses: $/actions/merge-stops
+        with:
+          mode: tools
+          openapi-schema: ${{ inputs.openapi-schema }}
+          new-clones: ${{ inputs.new-clones }}
+          tool-pins: ${{ inputs.tool-pins }}
+
+      - name: Inline merge stops
+        id: inline-start
+        if: >-
+          (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
+          inputs.inline-merge-stops && inputs.sparse-checkout == '' &&
+          inputs.runner != 'nddev-macos' && inputs.runner != 'nddev-windows' &&
+          inputs['runner-profile'] != 'macos-arm64' && inputs['runner-profile'] != 'windows-x64' &&
+          runner.os == 'Linux'
+        uses: $/actions/merge-stops
+        with:
+          openapi-schema: ${{ inputs.openapi-schema }}
+          mode: start
+          isolated-worktree: 'true'
+          new-clones: ${{ inputs.new-clones }}
+          upstream-branch: ${{ inputs.upstream-branch }}
+          tool-pins: ${{ inputs.tool-pins }}
+
       - name: Check
         id: project
         uses: $/actions/project-check
@@ -591,6 +605,14 @@ jobs:
           part: ${{ steps.setup.outputs.full-pr-check == 'true' && '["verify"]' || toJSON(matrix.part.argv) }}
           receipt-inputs: ${{ toJSON(inputs) }}
 
+      - name: Join inline merge stops
+        id: inline-stops
+        if: always() && steps.inline-start.outputs.state != ''
+        uses: $/actions/merge-stops
+        with:
+          mode: join
+          state: ${{ steps.inline-start.outputs.state }}
+          cancelled: ${{ job.status == 'cancelled' }}
 
       # In parts, the part whose recipes left the deployment artifact keeps it; another part that
       # left the same name would fail its upload.
@@ -615,7 +637,7 @@ jobs:
         with:
           status: ${{ job.status }}
           project-outcome: ${{ (steps.project.outcome == 'failure' || steps.registry-check.outputs.failure-layer == 'project' || steps.inline-stops.outputs.failure-layer == 'project') && 'failure' || steps.project.outcome }}
-          failure-reason: ${{ steps.inline-stops.outputs.failure-reason || steps.registry-check.outputs.failure-reason || steps.setup.outputs.registry-failure-reason || (steps.project.outcome == 'failure' && 'project-command-failed') || (steps.setup.outcome == 'failure' && 'setup-failed') || '' }}
+          failure-reason: ${{ (steps.inline-stops.outputs.failure-layer == 'project' && steps.inline-stops.outputs.failure-reason) || (steps.registry-check.outputs.failure-layer == 'project' && steps.registry-check.outputs.failure-reason) || (steps.project.outcome == 'failure' && 'project-command-failed') || steps.inline-stops.outputs.failure-reason || ((steps.inline-start.outcome == 'failure' || steps.warm-stops.outcome == 'failure') && 'merge-stops-setup-failed') || steps.registry-check.outputs.failure-reason || steps.setup.outputs.registry-failure-reason || (steps.setup.outcome == 'failure' && 'setup-failed') || '' }}
           runner-reason: ${{ steps.setup.outputs.runner-reason || steps.project.outputs.runner-reason }}
           upstream-reason: ${{ steps.project.outputs.upstream-reason }}
           check-run-id: ${{ job.check_run_id }}

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { runMergeStops } from "../actions/merge-stops/run.mjs";
+import { runMergeStops, startInlineStops, joinInlineStops } from "../actions/merge-stops/run.mjs";
 
 test("merge-stops runner executes independent checks concurrently, preserves summaries and separates hints from stops", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "merge-stops-runner-"));
@@ -180,3 +180,72 @@ test("inline merge stops check out LFS pointers without downloading the objects"
     assert.match(pointer, /^version https:\/\/git-lfs\.github\.com\/spec\/v1\n/);
   },
 ));
+
+test("background stops overlap project work and join their separate outputs", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "background-stops-"));
+  try {
+    const worker = path.join(root, "worker.mjs");
+    writeFileSync(worker, `
+      import { existsSync, writeFileSync } from "node:fs";
+      import { setTimeout as delay } from "node:timers/promises";
+      import path from "node:path";
+      const state = process.env.MERGE_STOPS_BACKGROUND;
+      writeFileSync(path.join(state, "started"), "");
+      while (!existsSync(path.join(state, "joined"))) await delay(10);
+      writeFileSync(process.env.GITHUB_OUTPUT, "failure-layer=project\\nfailure-reason=merge-stop-secret\\n");
+      writeFileSync(process.env.GITHUB_STEP_SUMMARY, "stop summary\\n");
+      writeFileSync(path.join(state, "result"), "1");
+    `);
+    const output = path.join(root, "output");
+    const summary = path.join(root, "summary");
+    const env = { ...process.env, RUNNER_TEMP: root, MERGE_STOPS_ISOLATED_WORKTREE: "true",
+      GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary };
+    const state = startInlineStops(env, worker);
+    for (let i = 0; i < 100 && !existsSync(path.join(state, "started")); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.ok(existsSync(path.join(state, "started")));
+    assert.equal(existsSync(path.join(state, "result")), false);
+    assert.equal(await joinInlineStops({ ...env, MERGE_STOPS_STATE: state }), 1);
+    assert.equal(readFileSync(output, "utf8"), `state=${state}\nfailure-layer=project\nfailure-reason=merge-stop-secret\n`);
+    assert.equal(readFileSync(summary, "utf8"), "stop summary\n");
+    assert.equal(existsSync(state), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("joining cancelled background stops stops the process group and removes its worktree", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "background-stops-cancel-"));
+  try {
+    const workspace = path.join(root, "repo");
+    mkdirSync(workspace);
+    const git = (...args) => execFileSync("git", args, { cwd: workspace, encoding: "utf8" }).trim();
+    git("init", "--quiet");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "--no-verify", "-qm", "fixture");
+    const worker = path.join(root, "worker.mjs");
+    writeFileSync(worker, `
+      import { execFileSync } from "node:child_process";
+      import { writeFileSync } from "node:fs";
+      import path from "node:path";
+      const state = process.env.MERGE_STOPS_BACKGROUND;
+      execFileSync("git", ["worktree", "add", "--detach", path.join(state, "source"), "HEAD"], { cwd: process.env.GITHUB_WORKSPACE });
+      writeFileSync(path.join(state, "started"), "");
+      setInterval(() => {}, 1000);
+    `);
+    const env = { ...process.env, RUNNER_TEMP: root, MERGE_STOPS_ISOLATED_WORKTREE: "true",
+      GITHUB_WORKSPACE: workspace, GITHUB_OUTPUT: "", GITHUB_STEP_SUMMARY: "" };
+    const state = startInlineStops(env, worker);
+    for (let i = 0; i < 100 && !existsSync(path.join(state, "started")); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.ok(existsSync(path.join(state, "started")));
+    const pid = Number(readFileSync(path.join(state, "pid"), "utf8"));
+    assert.equal(await joinInlineStops({ ...env, MERGE_STOPS_STATE: state, MERGE_STOPS_CANCELLED: "true" }), 1);
+    assert.equal(existsSync(state), false);
+    assert.equal(git("worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).length, 1);
+    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

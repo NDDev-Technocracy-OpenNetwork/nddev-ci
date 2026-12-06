@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { resolveHostedImageBuilder } from "../actions/image-builder/resolve.mjs";
-import { prepareMergeStopTools } from "../actions/merge-stops/prepare-tools.mjs";
+import { mergeStopCacheKey, prepareMergeStopTools } from "../actions/merge-stops/prepare-tools.mjs";
+import { curlToFile } from "../lib/tool-prepare.mjs";
 import { prepareFrontend } from "../actions/recipe/run.mjs";
 import { prepareSecurityTools } from "../actions/security-tools/run.mjs";
 import { prepareScanner } from "../lib/dependency-scan.mjs";
@@ -48,7 +49,15 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const routesDir = process.argv[1];
+const requests = {};
 const server = http.createServer((req, res) => {
+  if (["/retry", "/missing", "/unavailable"].includes(req.url)) {
+    const count = requests[req.url] = (requests[req.url] || 0) + 1;
+    fs.writeFileSync(path.join(routesDir, req.url.slice(1) + "-count"), String(count));
+    res.statusCode = req.url === "/missing" ? 404 : req.url === "/retry" && count === 3 ? 200 : 503;
+    res.end("fixture");
+    return;
+  }
   const key = crypto.createHash("sha256").update(req.url).digest("hex");
   const file = path.join(routesDir, key);
   if (fs.existsSync(file)) {
@@ -267,10 +276,34 @@ ${target} = { asset = "${asset}", sha256 = "${digest}" }
     assert.ok(justBin.includes("1.61.0-"));
 
     // 2. Hosted merge-stops resolves all 7 tools (including zizmor GitHub tarball) purely from registry digests.
-    const mergeRes = prepareMergeStopTools({ ...hostedEnv, NEW_CLONES: "true" });
+    const cacheEnv = { ...hostedEnv, NEW_CLONES: "true", MERGE_STOP_CACHE: "true" };
+    const mergeRes = prepareMergeStopTools(cacheEnv);
     assert.equal(mergeRes.versions.zizmor, "1.33.0");
     assert.equal(mergeRes.versions.jscpd, "5.5.0");
     assert.equal(mergeRes.versions.betterleaks, "1.11.0");
+
+    const key = mergeStopCacheKey(cacheEnv);
+    assert.match(key, /^merge-stop-tools-v1-linux-/);
+    assert.notEqual(key, mergeStopCacheKey({ ...cacheEnv, NEW_CLONES: "false" }));
+    const archiveDir = path.join(tempDir, "nddev-ci", "merge-stop-archives");
+    assert.equal(readdirSync(archiveDir).length, 7);
+    const archive = path.join(archiveDir, readdirSync(archiveDir).find((name) => name.startsWith("betterleaks-")));
+    const executable = path.join(mergeRes.binDir, "betterleaks");
+    writeFileSync(executable, "not the pinned binary");
+    const offlineEnv = { ...cacheEnv, NDDEV_CI_ARTIFACT_REGISTRY: "http://127.0.0.1:1" };
+    prepareMergeStopTools(offlineEnv);
+    assert.match(readFileSync(executable, "utf8"), /betterleaks 1.11.0/);
+    writeFileSync(archive, "corrupt cached archive");
+    prepareMergeStopTools(cacheEnv);
+    assert.notEqual(readFileSync(archive, "utf8"), "corrupt cached archive");
+
+    const download = path.join(root, "download");
+    curlToFile(started.url + "/retry", download, [], hostedEnv);
+    assert.equal(readFileSync(path.join(routesDir, "retry-count"), "utf8"), "3");
+    assert.throws(() => curlToFile(started.url + "/missing", download, [], hostedEnv), /Could not download/);
+    assert.equal(readFileSync(path.join(routesDir, "missing-count"), "utf8"), "1");
+    assert.throws(() => curlToFile(started.url + "/unavailable", download, [], hostedEnv), /Could not download/);
+    assert.equal(readFileSync(path.join(routesDir, "unavailable-count"), "utf8"), "4");
 
     // 3. Hosted security-tools resolves all 6 scanners purely from registry digests.
     const secEnvFile = path.join(root, "sec-env");
