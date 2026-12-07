@@ -23,6 +23,7 @@ const reusableWorkflows = [
   ".github/workflows/merge-stops.yml",
   ".github/workflows/security.yml",
   ".github/workflows/image.yml",
+  ".github/workflows/image-index.yml",
   ".github/workflows/nextest-shards.yml",
   ".github/workflows/promote.yml",
   ".github/workflows/release.yml",
@@ -74,6 +75,7 @@ test("every preparation reusable workflow receives protected registry input ahea
     ".github/workflows/merge-stops.yml",
     ".github/workflows/security.yml",
     ".github/workflows/image.yml",
+    ".github/workflows/image-index.yml",
     ".github/workflows/image-tag.yml",
     ".github/workflows/nextest-shards.yml",
   ]) {
@@ -97,6 +99,7 @@ test("every preparation reusable workflow receives protected registry input ahea
     [".github/workflows/merge-stops.yml", "uses: $/actions/merge-stops"],
     [".github/workflows/security.yml", "uses: $/actions/security-tools"],
     [".github/workflows/image.yml", "uses: $/actions/image-builder"],
+    [".github/workflows/image-index.yml", "uses: $/actions/buildx-client"],
   ]) {
     const text = read(wf);
     const regPosWf = text.indexOf("uses: $/actions/registry-input");

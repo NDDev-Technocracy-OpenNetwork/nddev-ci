@@ -1,0 +1,43 @@
+name: image index smoke
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: Fixture image name inside ghcr.io.
+        type: string
+        default: nddev-ci-image-index-fixture
+permissions: {}
+jobs:
+  amd64:
+    # Relative calls keep actionlint checking the reusable workflow inputs.
+    uses: ./.github/workflows/image.yml # zizmor: ignore[self-repository]
+    permissions: {contents: read, packages: write}
+    with:
+      image: ${{ inputs.image }}
+      context: tests/fixtures/image
+      dockerfile: tests/fixtures/image/Dockerfile
+      push: true
+      arch-tag: true
+      hosted-runner: ubuntu-24.04
+  # jscpd:ignore-start -- identical reusable build contract on a second native platform
+  arm64:
+    # Relative calls keep actionlint checking the reusable workflow inputs.
+    uses: ./.github/workflows/image.yml # zizmor: ignore[self-repository]
+    permissions: {contents: read, packages: write}
+    with:
+      image: ${{ inputs.image }}
+      context: tests/fixtures/image
+      dockerfile: tests/fixtures/image/Dockerfile
+      push: true
+      arch-tag: true
+      hosted-runner: ubuntu-24.04-arm
+  # jscpd:ignore-end
+  index:
+    needs: [amd64, arm64]
+    # Relative calls keep actionlint checking the reusable workflow inputs.
+    uses: ./.github/workflows/image-index.yml # zizmor: ignore[self-repository]
+    permissions: {contents: read, packages: write}
+    with:
+      image: ${{ inputs.image }}
+      amd64-digest: ${{ needs.amd64.outputs.digest }}
+      arm64-digest: ${{ needs.arm64.outputs.digest }}
