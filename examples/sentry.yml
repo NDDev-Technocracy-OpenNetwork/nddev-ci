@@ -14,7 +14,11 @@ jobs:
           org: ${{ vars.SENTRY_ORG }}
           project: ${{ vars.SENTRY_PROJECT }}
           auth-token: ${{ secrets.SENTRY_AUTH_TOKEN }}
-          release: ${{ github.sha }}
+          # Match the exact release string reported by the application's Sentry SDK.
+          release: my-service@${{ github.sha }}
+          # Omit once sentry-cli is declared in the hosted manifest or registry snapshot.
+          tool-pins: >-
+            {"sentry-cli":{"version":"3.8.2","sha256":{"x64":"c958865f9d4000183509ea21b1f04925d5390de6d8d87386b9e69f2b305070c3"}}}
           environment: production
           # debug-files: target/release
           # sourcemaps: dist

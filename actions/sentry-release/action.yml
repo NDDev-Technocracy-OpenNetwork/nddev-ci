@@ -83,7 +83,10 @@ inputs:
     description: 'Use the managed tool cache; empty follows runner.environment.'
     default: ''
   tool-pins:
-    description: 'Optional JSON map of explicit version and per-arch SHA-256 pins.'
+    description: >-
+      JSON map of exact sentry-cli version and per-arch SHA-256 pins.
+      Required on managed and hosted runners when neither the registry snapshot
+      nor the hosted manifest declares sentry-cli.
     default: ''
 outputs:
   skipped:
