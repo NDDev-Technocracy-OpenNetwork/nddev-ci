@@ -48,7 +48,7 @@ export async function runNextestStep(environment = process.env) {
   if (mode === "archive") {
     mkdirSync(path.dirname(archiveFile), { recursive: true });
     const argv = buildArchiveArgs({ archiveFile, extraArgs });
-    return runProjectCommand("cargo", argv, { cwd, environment: cleanEnv, output });
+    return runProjectCommand("cargo", argv, { cwd, environment: cleanEnv });
   }
 
   if (mode === "run") {
@@ -64,7 +64,7 @@ export async function runNextestStep(environment = process.env) {
       profile: (environment["INPUT_NEXTEST-PROFILE"] || "").trim(),
       extraArgs,
     });
-    return runProjectCommand("cargo", argv, { cwd, environment: cleanEnv, output });
+    return runProjectCommand("cargo", argv, { cwd, environment: cleanEnv });
   }
 
   throw new Error('mode must be "plan", "archive" or "run".');

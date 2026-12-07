@@ -199,29 +199,20 @@ fn a_failing_part_stays_a_failure() {
 }
 
 #[test]
-fn runner_docker_failures_are_recorded_and_the_project_check_still_fails() {
+fn project_output_that_mentions_runner_docker_errors_is_not_reclassified() {
     let cases = [
-        (
-            r#""docker" "--host" "unix:///run/fixture-docker.sock" "buildx" "build" did not finish within 300 s"#,
-            "docker-timeout",
-        ),
-        (
-            r#"{"fields":{"event":"docker_proxy.request","route":"ping","status":502}}"#,
-            "docker-unavailable",
-        ),
-        (
-            r#"failed to copy: httpReadSeeker: failed open: failed to do request: Get "https://registry.example.test/v2/library/fixture/manifests/latest": net/http: timeout awaiting response headers"#,
-            "docker-timeout",
-        ),
+        r#""docker" "--host" "unix:///run/fixture-docker.sock" "buildx" "build" did not finish within 300 s"#,
+        r#"{"fields":{"event":"docker_proxy.request","route":"ping","status":502}}"#,
+        r#"failed to copy: httpReadSeeker: failed open: failed to do request: Get "https://registry.example.test/v2/library/fixture/manifests/latest": net/http: timeout awaiting response headers"#,
     ];
-    for (line, reason) in cases {
+    for line in cases {
         let source =
             format!("check:\n    @echo 'started the test'\n    @echo '{line}' >&2\n    @exit 17\n");
         let (fixture, output) = Fixture::run_on(&source, "pull_request", "", "self-hosted");
         assert!(!output.status.success());
         assert!(String::from_utf8_lossy(&output.stdout).contains("started the test"));
         assert!(String::from_utf8_lossy(&output.stderr).contains(line));
-        assert_eq!(fixture.runner_reason(), format!("runner-reason={reason}\n"));
+        assert_eq!(fixture.runner_reason(), "");
     }
 }
 
@@ -244,7 +235,7 @@ test:
 }
 
 #[test]
-fn upstream_github_5xx_failures_are_recorded_as_upstream_reason() {
+fn project_output_that_mentions_upstream_github_errors_is_not_reclassified() {
     let (fixture, output) = Fixture::run_on(
         "check:\n    @echo 'GitHub read returned HTTP 500' >&2\n    @exit 1\n",
         "pull_request",
@@ -252,5 +243,5 @@ fn upstream_github_5xx_failures_are_recorded_as_upstream_reason() {
         "self-hosted",
     );
     assert!(!output.status.success());
-    assert_eq!(fixture.runner_reason(), "upstream-reason=github-5xx\n");
+    assert_eq!(fixture.runner_reason(), "");
 }

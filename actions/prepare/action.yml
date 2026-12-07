@@ -4,6 +4,9 @@ description: >-
   outside telemetry off, the artifact registry, private reads, the task runner, SDKs, native tool
   assets, caches and in-job image builds. complete ends the same job.
 inputs:
+  queue-file:
+    description: A file holding measured runner wait in seconds; empty leaves queue time unknown.
+    default: ${{ runner.temp }}/nddev-ci-queue-seconds
   managed:
     description: >-
       'true' when the runner keeps its own SDK, as our private runners do; 'false' on GitHub's runners.
@@ -170,12 +173,14 @@ runs:
   steps:
     - name: Report paths stay inside the workspace
       env:
+        QUEUE_FILE: ${{ inputs.queue-file }}
         DIAGNOSTICS: ${{ inputs.diagnostics }}
         REPORTS: ${{ inputs.reports }}
       shell: bash
       run: |
         set -euo pipefail
         date +%s > "$RUNNER_TEMP/nddev-ci-started"
+        if [ -n "$QUEUE_FILE" ]; then [ -e "$QUEUE_FILE" ] || : > "$QUEUE_FILE"; fi
         # No absolute path, home, parent or hidden name. macOS runs bash 3.2.
         inside() {
           while IFS= read -r line || [ -n "$line" ]; do

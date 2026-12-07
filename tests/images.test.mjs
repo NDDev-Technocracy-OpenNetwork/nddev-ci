@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import {fileURLToPath} from "node:url";
 import {runInNewContext} from "node:vm";
-import {admit, buildCache, cacheExportStatus, initialize, produce, requireStore} from "../lib/images.mjs";
+import {admit, buildCache, buildCacheStats, cacheExportStatus, initialize, produce, requireStore} from "../lib/images.mjs";
 
 const plan = () => ({schema: 1, output: "dist/images", images: [
   {name: "application", dockerfile: "Dockerfile", context: ".", platform: "linux/amd64", public_build_args: {}},
@@ -271,6 +271,21 @@ test("ignored cache failures are reported from exporter vertices rather than unr
   assert.equal(await cacheExportStatus([progress("exporting cache to Amazon S3")]), "unknown");
 });
 
+test("BuildKit cache stats deduplicate vertex updates and measure cache export duration", async () => {
+  const progress = (vertexes) => JSON.stringify({vertexes});
+  const exporter = {digest: "export", name: "exporting to GitHub Actions Cache"};
+  const lines = [
+    "not JSON",
+    progress([{digest: "first"}, {digest: "second", cached: true}, {...exporter, started: "2026-01-01T00:00:00Z"}]),
+    progress([{digest: "first", cached: true}, {digest: "second"}, {digest: "third"}, {...exporter, completed: "2026-01-01T00:00:01.250Z"}]),
+    progress([{digest: "first"}]),
+  ];
+  assert.deepEqual(await buildCacheStats(lines), {vertices: 4, cached: 2, exportSeconds: 1.25});
+  assert.deepEqual(await buildCacheStats([progress([{digest: "uncached"}])]), {vertices: 1, cached: 0});
+  assert.deepEqual(await buildCacheStats(["{}", "not JSON"]), {});
+  assert.deepEqual(await buildCacheStats([progress([{...exporter, completed: "2026-01-01T00:00:00Z"}])]), {vertices: 1, cached: 0});
+});
+
 test("cache diagnostics scope history to the exact build and write a structured result", {skip: process.platform === "win32"}, (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), "cache-diagnostics-"));
   t.after(() => rmSync(root, {recursive: true, force: true}));
@@ -293,7 +308,13 @@ test("cache diagnostics scope history to the exact build and write a structured 
   assert.match(failed.summary, /cache-export-failed:/);
   assert.doesNotMatch(failed.stdout + failed.summary, /private endpoint details/);
   assert.equal(readFileSync(calls, "utf8"), "buildx\nhistory\nlogs\n--builder\nfixture\n--progress\nrawjson\n--\nabc123\n");
-  assert.equal(run({CACHE_CONFIGURED: "false"}).output, "cache-export-failed=false\n");
+  assert.equal(run({CACHE_CONFIGURED: "false", PROGRESS: JSON.stringify({vertexes: [
+    {digest: "first", cached: true},
+  ]})}).output, "cache-export-failed=false\nbuildkit-vertices=1\nbuildkit-cached=1\n");
+  assert.equal(run({PROGRESS: JSON.stringify({vertexes: [
+    {digest: "first", cached: true}, {digest: "export", name: "exporting cache to Amazon S3",
+      started: "2026-01-01T00:00:00Z", completed: "2026-01-01T00:00:02Z"},
+  ]})}).output, "cache-export-failed=false\nbuildkit-vertices=2\nbuildkit-cached=1\nbuildkit-export-seconds=2\n");
   assert.equal(run({PROGRESS: JSON.stringify({vertexes: [
     {name: "exporting to GitHub Actions Cache", completed: "2026-01-01T00:00:00Z"},
   ]})}).output, "cache-export-failed=false\n");

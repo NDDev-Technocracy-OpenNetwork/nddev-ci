@@ -140,6 +140,8 @@ check: (_tools "check") scan-source-secrets
     node --check tests/reports-kept.test.mjs
     node --check tests/read-access.test.mjs
     node --check tests/action-contract.test.mjs
+    node --check lib/trace-identity.mjs
+    node --check tests/trace-identity.test.mjs
     node --check actions/job-record/run.mjs
     node --check tests/job-record.test.mjs
     node --check tools/qualify-merge.mjs

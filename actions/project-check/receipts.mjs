@@ -78,6 +78,9 @@ export async function prepare(environment = process.env, deps = {}) {
     ? (deps.readJustDump ?? readJustDump)(cwd)
     : null;
   if (!dump) {
+    if (!environment.NDDEV_CI_RECEIPT_GATEWAY) {
+      writeReceiptMetadata(environment.RUNNER_TEMP, { mode: "bypassed", bypassReason: "no-gateway" });
+    }
     writeActionOutputs(environment.GITHUB_OUTPUT, { "plan-file": "", "results-file": "" });
     return null;
   }
@@ -167,7 +170,6 @@ export async function prepare(environment = process.env, deps = {}) {
 export async function finish(environment = process.env, deps = {}) {
   const planFile = environment.RECEIPT_PLAN || "";
   const resultsFile = environment.RECEIPT_RESULTS || "";
-  const runnerReason = (environment.RUNNER_REASON || "").trim();
   if (!planFile || !existsSync(planFile)) {
     writeActionOutputs(environment.GITHUB_OUTPUT, {
       "receipt-mode": "executed", "reused-run-id": "", "bypass-reason": "",
@@ -203,7 +205,7 @@ export async function finish(environment = process.env, deps = {}) {
       continue;
     }
     if (failed.has(i)) {
-      const mismatch = planDoc.canary && step.cachedHit && !runnerReason;
+      const mismatch = planDoc.canary && step.cachedHit;
       if (mismatch) {
         console.error(`::error::Canary re-execution failed for "${step.label}" despite cached green receipt from run #${step.reusedRunId}; inspect receipt inputs or bump CACHE_EPOCH.`);
       }
