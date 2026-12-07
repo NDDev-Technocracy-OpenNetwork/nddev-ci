@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -24,6 +24,8 @@ import {
   inspectVerifyDecomposition,
   isArtifactProducingPart,
   isReleaseRef,
+  lookupGatewayReceipt,
+  lookupStepInSession,
   planMatchesTarget,
   recipeClosureDigest,
   sanitizeProjectEnv,
@@ -291,6 +293,37 @@ test("the default workflow input leaves CACHE_EPOCH effective", async () => {
   assert.equal(override.cacheEpoch, "rotation-3");
 });
 
+test("without a gateway receipts are bypassed, not reused or canary sampled", async () => {
+  const deps = {
+    deps: {
+      gitTreeState: () => ({ treeSha: headSha, dirty: false, lockfilesDigest: "" }),
+      resolveWorkflowSha: () => wfSha,
+      fetchChangedFiles: async () => [],
+      computeToolchainAndRunnerDigests: () => ({}),
+    },
+  };
+  const environment = { GITHUB_REF: "refs/heads/dev", RUNNER_ENVIRONMENT: "self-hosted", PRIVATE_REPO: "true" };
+  const session = await buildReceiptSession(environment, {}, deps);
+  assert.deepEqual(session.bypass, { bypass: true, reason: "no-gateway" });
+  assert.equal(session.canary, false);
+  assert.deepEqual(await lookupStepInSession(session, {}), { hit: false, reason: "no-gateway" });
+  assert.deepEqual(await lookupGatewayReceipt({ gatewayUrl: "" }), { hit: false, reason: "no-gateway" });
+  assert.deepEqual(await lookupGatewayReceipt({}), { hit: false, reason: "no-gateway" });
+  for (const gatewayUrl of ["not a URL", "ftp://example.test"]) {
+    const malformed = await buildReceiptSession({...environment, NDDEV_CI_RECEIPT_GATEWAY: gatewayUrl}, {}, deps);
+    assert.deepEqual(malformed.bypass, { bypass: true, reason: "unavailable" });
+    assert.deepEqual(await lookupStepInSession(malformed, {}), { hit: false, reason: "unavailable" });
+    assert.deepEqual(await lookupGatewayReceipt({gatewayUrl}), { hit: false, reason: "unavailable" });
+  }
+  const temp = mkdtempSync(path.join(tmpdir(), "no-gateway-"));
+  try {
+    await checkPrepare({ RUNNER_TEMP: temp, GITHUB_OUTPUT: path.join(temp, "output") });
+    const document = record({ INPUT_TASK: "check", INPUT_STATUS: "success", "INPUT_STARTED-FILE": path.join(temp, "started") });
+    assert.equal(document["nddev_ci.receipt.mode"], "bypassed");
+    assert.equal(document["nddev_ci.receipt.bypass_reason"], "no-gateway");
+  } finally { rmSync(temp, { recursive: true, force: true }); }
+});
+
 test("canary sampling is deterministic on dev push and off on pull requests", () => {
   assert.equal(selectCanary({ repository: "o/r", runId: "1", sha: headSha, percent: 100, eventName: "pull_request", ref: "refs/pull/1/merge" }).canary, false);
   assert.equal(selectCanary({ repository: "o/r", runId: "1", sha: headSha, percent: 0, eventName: "push", ref: "refs/heads/dev" }).canary, false);
@@ -546,7 +579,6 @@ test("unsplit verify with a body skips PR-verified prior deps and runs only buil
       ...commonEnv,
       RECEIPT_PLAN: path.join(tempDir, "nddev-ci-receipt-plan.json"),
       RECEIPT_RESULTS: path.join(tempDir, "nddev-ci-receipt-results.txt"),
-      RUNNER_REASON: "",
     });
     assert.equal(canaryFinish.stats.mode, "canary");
     assert.equal(canaryFinish.stats.canaryResult, "mismatch");
@@ -776,6 +808,21 @@ test("single-job full check groups dependent verify parts and runs parallel-safe
     assert.match(res.stdout, /::group::verify: lint-extra/);
     const recorded = readFileSync(path.join(tempDir, "nddev-ci-receipt-results.txt"), "utf8").trim().split("\n").sort();
     assert.deepEqual(recorded, ["0", "1", "2"]);
+    const justfile = path.join(dir, "justfile");
+    writeFileSync(justfile, readFileSync(justfile, "utf8").replace("@echo lint-extra >> events",
+      "@echo 'GitHub read returned HTTP 503' >&2\n    @exit 17"));
+    const output = path.join(tempDir, "github-output");
+    const failed = spawnSync(process.execPath, [path.resolve("actions/project-check/run-steps.mjs")], {
+      cwd: dir, encoding: "utf8",
+      env: {
+        ...env, GITHUB_OUTPUT: output,
+        RECEIPT_PLAN: path.join(tempDir, "nddev-ci-receipt-plan.json"),
+        RECEIPT_RESULTS: path.join(tempDir, "nddev-ci-receipt-results.txt"),
+      },
+    });
+    assert.notEqual(failed.status, 0);
+    assert.match(failed.stdout, /GitHub read returned HTTP 503/);
+    assert.equal(existsSync(output), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(tempDir, { recursive: true, force: true });
@@ -821,6 +868,11 @@ test("actions/recipe reuses verified gateway receipt and skips re-running the re
     assert.match(readFileSync(out2, "utf8"), /receipt-mode=reused/);
     assert.match(readFileSync(out2, "utf8"), /reused-run-id=66001/);
     assert.match(readFileSync(sum2, "utf8"), /#66001/);
+    const out3 = path.join(tempDir, "out3");
+    await recipeMain({ ...baseEnv, NDDEV_CI_RECEIPT_GATEWAY: "", GITHUB_OUTPUT: out3 });
+    assert.match(readFileSync(out3, "utf8"), /receipt-mode=bypassed/);
+    assert.match(readFileSync(out3, "utf8"), /bypass-reason=no-gateway/);
+    assert.equal(readFileSync(path.join(dir, "ran"), "utf8").trim(), "lint\nlint");
   } finally {
     await gateway.close();
     rmSync(dir, { recursive: true, force: true });

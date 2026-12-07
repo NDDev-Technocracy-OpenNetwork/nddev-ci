@@ -90,6 +90,15 @@ on:
       cache-export-failed:
         description: True on remote cache export failure, false on success or no export, unknown if diagnostics are unavailable.
         value: ${{ jobs.image.outputs.cache-export-failed }}
+      buildkit-export-seconds:
+        description: Total measured remote cache export duration in the first solve.
+        value: ${{ jobs.image.outputs.buildkit-export-seconds }}
+      buildkit-cached:
+        description: Distinct cached BuildKit vertices in the first solve.
+        value: ${{ jobs.image.outputs.buildkit-cached }}
+      buildkit-vertices:
+        description: Distinct BuildKit vertices observed in the first solve.
+        value: ${{ jobs.image.outputs.buildkit-vertices }}
 
 permissions: {}
 
@@ -111,6 +120,9 @@ jobs:
     outputs:
       reference: ${{ steps.reference.outputs.reference }}
       cache-export-failed: ${{ steps.cache-diagnostics.outputs.cache-export-failed }}
+      buildkit-export-seconds: ${{ steps.cache-diagnostics.outputs.buildkit-export-seconds }}
+      buildkit-cached: ${{ steps.cache-diagnostics.outputs.buildkit-cached }}
+      buildkit-vertices: ${{ steps.cache-diagnostics.outputs.buildkit-vertices }}
     steps:
       - name: Image name and inputs
         id: name
@@ -132,6 +144,7 @@ jobs:
           done
           echo "name=ghcr.io/${OWNER,,}/$IMAGE" >> "$GITHUB_OUTPUT"
           date +%s > "$RUNNER_TEMP/nddev-ci-started"
+          [ -e "$RUNNER_TEMP/nddev-ci-queue-seconds" ] || : > "$RUNNER_TEMP/nddev-ci-queue-seconds"
           [ "$RUNNER_OS" = Linux ] || { echo "::error::images require a native Linux runner"; exit 1; }
           case "$(uname -m)" in
             x86_64) echo "platform=linux/amd64" >> "$GITHUB_OUTPUT" ;;
@@ -298,4 +311,7 @@ jobs:
           failure-reason: ${{ job.status == 'failure' && (steps.registry-input.outputs.failure-reason || (steps.dockerfile-registry.outcome == 'failure' && 'registry-image-rejected') || (steps.traces.outcome == 'failure' && 'artifact-traces-found') || ((steps.export.outcome == 'failure' || steps.build.outcome == 'failure') && 'image-build-failed') || (steps.builder.outcome == 'failure' && 'image-builder-failed') || 'workflow-step-failed') || '' }}
           runner-reason: ${{ steps.builder.outputs.runner-reason }}
           check-run-id: ${{ job.check_run_id }}
+          buildkit-vertices: ${{ steps.cache-diagnostics.outputs.buildkit-vertices }}
+          buildkit-cached: ${{ steps.cache-diagnostics.outputs.buildkit-cached }}
+          buildkit-export-seconds: ${{ steps.cache-diagnostics.outputs.buildkit-export-seconds }}
           started-file: ${{ runner.temp }}/nddev-ci-started

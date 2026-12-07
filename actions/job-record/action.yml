@@ -5,6 +5,20 @@ description: >-
   goes to the job log; when our runner names a telemetry file in NDDEV_CI_TELEMETRY_FILE, it is
   appended there too, and the contour delivers it to its observability stack.
 inputs:
+  # jscpd:ignore-start -- shared job-record measurement inputs
+  queue-file:
+    description: A file holding measured runner wait in seconds; empty leaves queue time unknown.
+    default: ${{ runner.temp }}/nddev-ci-queue-seconds
+  buildkit-vertices:
+    description: Number of distinct BuildKit vertices observed for the build.
+    default: ''
+  buildkit-cached:
+    description: Number of those vertices reported as cached.
+    default: ''
+  buildkit-export-seconds:
+    description: Measured remote cache export duration in seconds, when available.
+    default: ''
+  # jscpd:ignore-end
   task:
     description: The task's name, such as short check, full check or just test.
     required: true

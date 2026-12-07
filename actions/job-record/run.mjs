@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { failureReasonPattern, runnerFailureReasons, upstreamFailureReasons } from "../../lib/project-command.mjs";
+import { traceId, rootSpanId, jobSpanId, queueSpanId } from "../../lib/trace-identity.mjs";
 
 const results = {
   success: "success",
@@ -35,6 +36,19 @@ export function sccache(text) {
   return stats;
 }
 
+function readMeasuredFile(file) {
+  try {
+    if (file && lstatSync(file).isFile()) return readFileSync(file, "utf8").trim();
+  } catch { /* Missing or unreadable measurement. */ }
+  return "";
+}
+
+function nonnegative(value, name) {
+  if (!/^\d+(?:\.\d+)?$/.test(value) || !Number.isFinite(Number(value)))
+    throw new Error(`${name} must be a measured nonnegative number`);
+  return Number(value);
+}
+
 export function record(environment, now = new Date()) {
   const input = (name) => (environment[`INPUT_${name.toUpperCase()}`] ?? "").trim();
   const status = input("status");
@@ -46,6 +60,13 @@ export function record(environment, now = new Date()) {
   const server = (environment.GITHUB_SERVER_URL ?? "https://github.com").replace(/\/+$/, "");
   const repository = (environment.GITHUB_REPOSITORY ?? "").trim();
   const run = (environment.GITHUB_RUN_ID ?? "").trim();
+  const attempt = environment.GITHUB_RUN_ATTEMPT ?? "";
+  const job = input("check-run-id");
+  if (job !== "" && !/^[1-9]\d{0,15}$/.test(job))
+    throw new Error("check-run-id must be the job's numeric GitHub ID");
+  const jobName = environment.GITHUB_JOB ?? "";
+  const [owner = "", repositoryName = ""] = repository.split("/");
+  const runUrl = repository && run ? `${server}/${repository}/actions/runs/${run}` : "";
   const document = {
     timestamp: now.toISOString(),
     severity: status === "success" ? "INFO" : "ERROR",
@@ -53,12 +74,17 @@ export function record(environment, now = new Date()) {
     "service.name": "nddev-ci",
     "cicd.pipeline.name": environment.GITHUB_WORKFLOW ?? "",
     "cicd.pipeline.run.id": run,
-    "cicd.pipeline.run.url.full": repository && run ? `${server}/${repository}/actions/runs/${run}` : "",
+    "cicd.pipeline.run.url.full": runUrl,
     "cicd.pipeline.task.name": task,
     "cicd.pipeline.task.type": type,
-    "cicd.pipeline.task.run.id": environment.GITHUB_JOB ?? "",
+    "cicd.pipeline.task.run.id": job || jobName,
+    "cicd.pipeline.task.run.url.full": runUrl && job ? `${runUrl}/job/${job}` : "",
+    "github.job.name": jobName,
+    "cicd.worker.id": environment.RUNNER_NAME ?? "",
     "cicd.pipeline.task.run.result": results[status],
     "cicd.worker.name": environment.RUNNER_NAME ?? "",
+    "vcs.owner.name": owner,
+    "vcs.repository.name": repositoryName,
     "vcs.repository.url.full": repository ? `${server}/${repository}` : "",
     "vcs.ref.head.name": environment.GITHUB_HEAD_REF || environment.GITHUB_REF_NAME || "",
     "vcs.ref.head.revision": environment.GITHUB_SHA ?? "",
@@ -68,6 +94,17 @@ export function record(environment, now = new Date()) {
     "os.type": { Linux: "linux", macOS: "darwin", Windows: "windows" }[environment.RUNNER_OS] ?? "",
     "host.arch": { X64: "amd64", ARM64: "arm64" }[environment.RUNNER_ARCH] ?? os.arch(),
   };
+  const trace = traceId(run, attempt);
+  if (trace) {
+    document.trace_id = trace;
+    document.parent_span_id = rootSpanId(run, attempt);
+  }
+  if (job) {
+    document.span_id = jobSpanId(job);
+    document.queue_span_id = queueSpanId(job);
+    document["github.job.id"] = job;
+    document["nddev_ci.job.check_run_id"] = job;
+  }
   const layer = input("failure-layer");
   if (layer !== "" && !["project", "library", "upstream"].includes(layer))
     throw new Error("failure-layer must be project, library or upstream");
@@ -77,10 +114,10 @@ export function record(environment, now = new Date()) {
   if (status === "failure") {
     const runnerReason = input("runner-reason");
     const upstreamReason = input("upstream-reason");
-    if (runnerFailureReasons.has(runnerReason)) {
+    if (layer !== "project" && runnerFailureReasons.has(runnerReason)) {
       document["nddev_ci.failure.layer"] = "runner";
       document["nddev_ci.failure.reason"] = runnerReason;
-    } else if (upstreamFailureReasons.has(upstreamReason)) {
+    } else if (layer !== "project" && upstreamFailureReasons.has(upstreamReason)) {
       document["nddev_ci.failure.layer"] = "upstream";
       document["nddev_ci.failure.reason"] = upstreamReason;
     } else {
@@ -94,27 +131,37 @@ export function record(environment, now = new Date()) {
       document["error.type"] = document["nddev_ci.failure.reason"];
     }
   }
-  const job = input("check-run-id");
-  if (job !== "") {
-    if (!/^[1-9]\d{0,15}$/.test(job)) throw new Error("check-run-id must be the job's numeric GitHub ID");
-    document["nddev_ci.job.check_run_id"] = job;
-  }
   const started = input("started-file");
-  const queued = environment.NDDEV_CI_QUEUE_SECONDS || "";
-  if (queued !== "") {
-    if (!/^\d+(?:\.\d+)?$/.test(queued) || !Number.isFinite(Number(queued)))
-      throw new Error("NDDEV_CI_QUEUE_SECONDS must be a measured nonnegative number");
-    document["nddev_ci.queue_seconds"] = Number(queued);
-  }
-  if (started) {
-    let raw = "";
-    try {
-      if (existsSync(started) && lstatSync(started).isFile()) {
-        raw = readFileSync(started, "utf8").trim();
+  const queued = environment.NDDEV_CI_QUEUE_SECONDS;
+  if (queued !== undefined) {
+    if (queued !== "") document["nddev_ci.queue_seconds"] = nonnegative(queued, "NDDEV_CI_QUEUE_SECONDS");
+  } else {
+    const measured = readMeasuredFile(input("queue-file"));
+    if (measured !== "") {
+      try {
+        document["nddev_ci.queue_seconds"] = nonnegative(measured, "queue-file");
+      } catch {
+        console.warn("::warning::Ignoring malformed queue-file measurement.");
       }
-    } catch {
-      raw = "";
     }
+  }
+  for (const [name, key] of [
+    ["buildkit-vertices", "vertices"], ["buildkit-cached", "cached"], ["buildkit-export-seconds", "export_seconds"],
+  ]) {
+    const value = input(name);
+    if (value !== "") {
+      const measured = nonnegative(value, name);
+      if (key !== "export_seconds" && !Number.isSafeInteger(measured))
+        throw new Error(`${name} must be an integer count`);
+      document[`nddev_ci.buildkit.${key}`] = measured;
+    }
+  }
+  if (document["nddev_ci.buildkit.cached"] !== undefined && document["nddev_ci.buildkit.vertices"] === undefined)
+    throw new Error("buildkit-cached requires buildkit-vertices");
+  if (document["nddev_ci.buildkit.cached"] > document["nddev_ci.buildkit.vertices"])
+    throw new Error("buildkit-cached cannot exceed buildkit-vertices");
+  if (started) {
+    const raw = readMeasuredFile(started);
     if (/^\d+$/.test(raw)) {
       const seconds = Number(raw);
       const nowSeconds = Math.round(now.getTime() / 1000);
@@ -139,11 +186,14 @@ export function record(environment, now = new Date()) {
   const clientSideCache = (environment.SCCACHE_CLIENT_SIDE ?? "").trim().toLowerCase();
   const sharedCompilerDaemon = clientSideCache !== "" && clientSideCache !== "0" && clientSideCache !== "false";
   const wrapper = environment.RUSTC_WRAPPER;
+  document["nddev_ci.sccache.attribution"] = sharedCompilerDaemon ? "host_shared" : "none";
   if (!sharedCompilerDaemon && wrapper && path.basename(wrapper).startsWith("sccache") && existsSync(wrapper)) {
     const stats = spawnSync(wrapper, ["--show-stats"], { encoding: "utf8", timeout: 30000 });
-    if (!stats.error && stats.status === 0)
-      for (const [key, value] of Object.entries(sccache(stats.stdout)))
-        document[`nddev_ci.sccache.${key}`] = value;
+    if (!stats.error && stats.status === 0) {
+      const counters = Object.entries(sccache(stats.stdout));
+      if (counters.length) document["nddev_ci.sccache.attribution"] = "per_slot";
+      for (const [key, value] of counters) document[`nddev_ci.sccache.${key}`] = value;
+    }
   }
   let receiptMeta = {};
   const receiptFile = started ? path.join(path.dirname(started), "nddev-ci-receipt.json") : "";
@@ -193,7 +243,7 @@ export function main(environment = process.env, { now = new Date(), log = consol
   const queue = document["nddev_ci.queue_seconds"];
   const layer = document["nddev_ci.failure.layer"];
   const reason = document["nddev_ci.failure.reason"];
-  const cache = Object.entries(document).filter(([key]) => key.startsWith("nddev_ci.sccache."))
+  const cache = Object.entries(document).filter(([key, value]) => key.startsWith("nddev_ci.sccache.") && typeof value === "number")
     .map(([key, value]) => `${key.slice("nddev_ci.sccache.".length)} ${value}`).join(", ");
   if (environment.GITHUB_STEP_SUMMARY)
     appendFileSync(environment.GITHUB_STEP_SUMMARY, [

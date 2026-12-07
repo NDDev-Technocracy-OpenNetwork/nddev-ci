@@ -243,6 +243,11 @@ ${formatReceiptSummary([makeSummaryEntry({ ...ctx, treeSha: session.treeSha }, {
     }
   }
 
+  if (workflowInputs && !ctx) {
+    writeReceiptMetadata(environment.RUNNER_TEMP, { mode: "bypassed", bypassReason: "no-gateway" });
+    writeActionOutputs(environment.GITHUB_OUTPUT, { "receipt-mode": "bypassed", "bypass-reason": "no-gateway" });
+  }
+
   const status = await runProjectCommand(just, request.argv, {
     cwd: request.cwd,
     environment: childEnvironment,

@@ -11,12 +11,6 @@ inputs:
     description: JSON snapshot of caller workflow inputs for receipt key and policy evaluation.
     default: '{}'
 outputs:
-  runner-reason:
-    description: A runner failure reason detected in the failed recipe, when available.
-    value: ${{ steps.command.outputs.runner-reason }}
-  upstream-reason:
-    description: A bounded upstream service failure reason detected in the failed recipe, when available.
-    value: ${{ steps.command.outputs.upstream-reason }}
   receipt-mode:
     description: "Step receipt mode: reused, executed, bypassed or canary."
     value: ${{ steps.receipt-finish.outputs.receipt-mode }}
@@ -69,5 +63,4 @@ runs:
       env:
         RECEIPT_PLAN: ${{ steps.receipt-prepare.outputs.plan-file }}
         RECEIPT_RESULTS: ${{ steps.receipt-prepare.outputs.results-file }}
-        RUNNER_REASON: ${{ steps.command.outputs.runner-reason }}
       run: node "$GITHUB_ACTION_PATH/receipts.mjs" finish

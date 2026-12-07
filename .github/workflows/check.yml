@@ -639,8 +639,7 @@ jobs:
           status: ${{ job.status }}
           project-outcome: ${{ (steps.project.outcome == 'failure' || steps.registry-check.outputs.failure-layer == 'project' || steps.inline-stops.outputs.failure-layer == 'project') && 'failure' || steps.project.outcome }}
           failure-reason: ${{ (steps.inline-stops.outputs.failure-layer == 'project' && steps.inline-stops.outputs.failure-reason) || (steps.registry-check.outputs.failure-layer == 'project' && steps.registry-check.outputs.failure-reason) || (steps.project.outcome == 'failure' && 'project-command-failed') || steps.inline-stops.outputs.failure-reason || (steps.inline-start.outcome == 'failure' && 'merge-stops-setup-failed') || steps.registry-check.outputs.failure-reason || steps.setup.outputs.registry-failure-reason || (steps.setup.outcome == 'failure' && 'setup-failed') || '' }}
-          runner-reason: ${{ steps.setup.outputs.runner-reason || steps.project.outputs.runner-reason }}
-          upstream-reason: ${{ steps.project.outputs.upstream-reason }}
+          runner-reason: ${{ steps.setup.outputs.runner-reason }}
           check-run-id: ${{ job.check_run_id }}
           task: ${{ matrix.part.task || matrix.part.label }}
           task-type: test
