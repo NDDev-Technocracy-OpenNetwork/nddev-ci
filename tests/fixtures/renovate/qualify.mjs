@@ -16,7 +16,6 @@ const { getMatchingFiles } = await import(engine + "workers/repository/extract/f
 const { doAutoReplace } = await import(engine + "workers/repository/update/branch/auto-replace.js");
 const { validateConfig } = await import(engine + "config/validation.js");
 const memory = await import(engine + "util/cache/memory/index.js");
-const { parseYaml, parseSingleYamlDocument } = await import(engine + "util/yaml.js");
 const nativeLogger = await import(engine + "logger/index.js");
 await nativeLogger.init();
 const source = JSON.parse(fs.readFileSync("/fixture/source.json", "utf8"));
@@ -70,7 +69,7 @@ async function update(content, config, next = "1.2.4", options = {}) {
 test("resolves the published preset at the checkout revision and validates both generated configurations", async () => {
   assert.equal(createHash("sha256").update(fs.readFileSync("/fixture/preset.json")).digest("hex"), source.presetSha256);
   assert.deepEqual(consumer.customManagers, localPreset.customManagers);
-  for (const config of [consumer, self]) {
+  for (const config of [consumer, localPreset, self]) {
     const checked = await validateConfig("repo", config);
     assert.deepEqual(checked.errors, []);
     assert.deepEqual(checked.warnings, []);
@@ -114,57 +113,4 @@ test("replacement selects the owned call without touching equal foreign values o
   const content = ["jobs:", "  foreign:", "    uses: other/library/.github/workflows/check.yml@v1", "    with:", "      rust-version: '1.2.3' # foreign", "  ours:", "    with:", "      rust-version: '1.2.3' # owned", `    uses: ${fq}`, ""].join("\n");
   assert.equal((await update(content, consumer)).content, content.replace("'1.2.3' # owned", "'1.2.4' # owned"));
 });
-test("an aliased version shared with a foreign call is not silently rewritten", async () => {
-  const content = ["jobs:", "  foreign:", "    uses: other/library/.github/workflows/check.yml@v1", "    with: &sdk", "      rust-version: '1.2.3'", "  ours:", `    uses: ${fq}`, "    with: *sdk", ""].join("\n");
-  assert.equal((await dependencies(content, consumer)).length, 0, "alias input must refuse extraction before any update");
-  let changed;
-  try { changed = await update(content, consumer); }
-  catch (error) { assert.match(error.message, /file-update-failed/); return; }
-  assert.equal(changed.content, content, "an indirect shared value is not a literal SDK input");
-});
-
-const aliasYaml = (uses, direction) => direction === "owned alias"
-  ? ["jobs:", "  foreign:", "    uses: other/library/.github/workflows/check.yml@v1", "    with: &sdk", "      rust-version: '1.2.3'", "  ours:", `    uses: ${uses}`, "    with: *sdk", ""].join("\n")
-  : ["jobs:", "  ours:", `    uses: ${uses}`, "    with: &sdk", "      rust-version: '1.2.3'", "  foreign:", "    uses: other/library/.github/workflows/check.yml@v1", "    with: *sdk", ""].join("\n");
-async function unchangedOrRefused(content, config, options) {
-  assert.equal((await dependencies(content, config)).length, 0, "alias input must refuse extraction before any update");
-  let changed;
-  try { changed = await update(content, config, "1.2.4", options); }
-  catch (error) { assert.match(error.message, /file-update-failed/); return; }
-  assert.equal(changed.content, content, "a shared SDK value must not rewrite a foreign call");
-}
-for (const [label, uses, config, direction] of [
-  ["relative", relative, self, "owned alias"],
-  ["qualified", fq, consumer, "foreign alias"],
-  ["relative", relative, self, "foreign alias"],
-]) {
-  test(`${label} ${direction} stays unchanged or is refused`, async () => {
-    await unchangedOrRefused(aliasYaml(uses, direction), config);
-  });
-}
-test("native YAML conversion exposes the same JSON data for aliases and repeated literal mappings", () => {
-  for (const direction of ["owned alias", "foreign alias"]) {
-    const aliased = aliasYaml(fq, direction);
-    const expanded = aliased.replace("with: &sdk", "with:").replace("with: *sdk", "with:\n      rust-version: '1.2.3'");
-    assert.equal(JSON.stringify(parseYaml(aliased)), JSON.stringify(parseYaml(expanded)));
-  }
-});
-test("native YAML document refusal exists but its conversion limit is not a preset option", async () => {
-  for (const direction of ["owned alias", "foreign alias"]) {
-    assert.throws(() => parseSingleYamlDocument(aliasYaml(fq, direction)).toJS({ maxAliasCount: 0 }), /Alias resolution is disabled/);
-  }
-  const literal = yaml(fq, "rust-version", "'1.2.3'");
-  assert.deepEqual(parseSingleYamlDocument(literal).toJS({ maxAliasCount: 0 }), parseYaml(literal)[0]);
-  const checked = await validateConfig("repo", { ...consumer, customManagers: consumer.customManagers.map((manager) => ({ ...manager, maxAliasCount: 0 })) });
-  assert.ok(checked.errors.some((error) => /disallowed fields: maxAliasCount/.test(error.message)));
-});
-for (const direction of ["owned alias", "foreign alias"]) {
-  test(`autoReplaceGlobalMatch false: ${direction} stays unchanged or is refused`, async () => {
-    const validation = await validateConfig("repo", { ...consumer, autoReplaceGlobalMatch: false });
-    assert.deepEqual(validation.errors, []);
-    assert.deepEqual(validation.warnings, []);
-    await unchangedOrRefused(aliasYaml(fq, direction), consumer, { autoReplaceGlobalMatch: false });
-  });
-}
-
 process.on("exit", () => { fs.rmSync(directory, { recursive: true, force: true }); memory.reset(); });

@@ -40,6 +40,7 @@ test("offline checking refuses stale output without writing, and regeneration pr
   assert.equal(readFileSync(config, "utf8"), before);
   assert.equal(generate("--write").status, 0);
   generated.customManagers[1].matchStrings = ["stale"];
+  generated.customManagers[1].yamlMaxAliasCount = 0;
   generated.other = { keep: true };
   writeFileSync(config, JSON.stringify(generated));
   assert.notEqual(generate("--check").status, 0);
@@ -50,6 +51,7 @@ test("offline checking refuses stale output without writing, and regeneration pr
   assert.equal(repaired.customManagers.length, generated.customManagers.length);
   assert.deepEqual(repaired.customManagers[0], original.customManagers[0]);
   assert.deepEqual(repaired.customManagers[1], sdkManager("relative"));
+  assert.equal(Object.hasOwn(repaired.customManagers[1], "yamlMaxAliasCount"), false);
 }));
 
 test("ambiguous ownership refuses writes instead of replacing unrelated configuration", () => fixture(({ root, generate }) => {
