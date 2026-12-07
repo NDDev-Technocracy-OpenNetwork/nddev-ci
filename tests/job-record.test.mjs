@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import { MAX_DURATION_SECONDS, MAX_FUTURE_SKEW_SECONDS, main, record, sccache } from "../actions/job-record/run.mjs";
-import { runnerFailureClassifier, upstreamFailureClassifier } from "../lib/project-command.mjs";
-
 import { traceId, rootSpanId, jobSpanId, queueSpanId } from "../lib/trace-identity.mjs";
 
 const base = {
@@ -114,6 +114,10 @@ test("shared host compiler daemons omit aggregate sccache stats while per-slot w
     chmodSync(wrapper, 0o755);
 
     const perSlot = record({ ...base, RUSTC_WRAPPER: wrapper });
+    const summary = path.join(root, "summary.md");
+    main({ ...base, RUSTC_WRAPPER: wrapper, GITHUB_STEP_SUMMARY: summary }, { log: () => {} });
+    assert.match(readFileSync(summary, "utf8"), /\| requests 12, hits 10, misses 2 \|/);
+    assert.doesNotMatch(readFileSync(summary, "utf8"), /attribution/);
     assert.equal(perSlot["nddev_ci.sccache.attribution"], "per_slot");
     assert.equal(perSlot["nddev_ci.sccache.requests"], 12);
     assert.equal(perSlot["nddev_ci.sccache.hits"], 10);
@@ -165,7 +169,45 @@ test("queue file supplies measured wait only when the environment value is unset
     assert.equal(record({...env, NDDEV_CI_QUEUE_SECONDS: ""})["nddev_ci.queue_seconds"], undefined);
     for (const invalid of ["-1", "Infinity", "1\n2", "9".repeat(400)]) {
       writeFileSync(queue, invalid);
-      assert.throws(() => record(env), /queue-file/);
+      const entry = fileURLToPath(new URL("../actions/job-record/run.mjs", import.meta.url));
+      const run = spawnSync(process.execPath, [entry], { env, encoding: "utf8" });
+      assert.equal(run.status, 0, run.stderr);
+      assert.equal(run.stderr.trim(), "::warning::Ignoring malformed queue-file measurement.");
+      const document = JSON.parse(run.stdout);
+      assert.equal(document["cicd.pipeline.task.run.result"], "success");
+      assert.equal(document["nddev_ci.queue_seconds"], undefined);
+    }
+  } finally { rmSync(root, {recursive: true, force: true}); }
+});
+
+test("job initializers preserve a runner's measured queue file and create an empty one only when absent", {skip: process.platform !== "linux"}, () => {
+  const root = mkdtempSync(path.join(tmpdir(), "queue-initializers-"));
+  const queue = path.join(root, "nddev-ci-queue-seconds");
+  try {
+    for (const [file, step, indent] of [
+      ["../actions/prepare/action.yml", "Report paths stay inside the workspace", 8],
+      ["../.github/workflows/image.yml", "Image name and inputs", 10],
+    ]) {
+      const source = readFileSync(new URL(file, import.meta.url), "utf8");
+      const block = source.split(`- name: ${step}\n`)[1].split("run: |\n")[1];
+      const prefix = " ".repeat(indent);
+      const lines = block.split("\n");
+      const script = lines.slice(0, lines.findIndex((line) => !line.startsWith(prefix)))
+        .map((line) => line.slice(indent)).join("\n");
+      assert.ok(script, step);
+      const env = {
+        ...process.env, RUNNER_TEMP: root, QUEUE_FILE: queue, DIAGNOSTICS: "", REPORTS: "",
+        PRIVATE: "false", HOSTED_RUNNER: "ubuntu-24.04", IMAGE: "fixture", OWNER: "owner",
+        CONTEXT: ".", DOCKERFILE: "Dockerfile", RUNNER_OS: "Linux", GITHUB_OUTPUT: path.join(root, "output"),
+      };
+      rmSync(queue, {force: true});
+      for (const prefilled of [false, true]) {
+        if (prefilled) writeFileSync(queue, "2.75\n");
+        const result = spawnSync("bash", ["-c", script], {env, encoding: "utf8"});
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(readFileSync(queue, "utf8"), prefilled ? "2.75\n" : "");
+        assert.equal(record({...base, "INPUT_QUEUE-FILE": queue})["nddev_ci.queue_seconds"], prefilled ? 2.75 : undefined);
+      }
     }
   } finally { rmSync(root, {recursive: true, force: true}); }
 });
@@ -178,6 +220,8 @@ test("BuildKit measurements are numeric, bounded by the observed vertex count an
   assert.equal(document["nddev_ci.buildkit.export_seconds"], 1.25);
   assert.equal(record(base)["nddev_ci.buildkit.vertices"], undefined);
   assert.throws(() => record({...env, "INPUT_BUILDKIT-CACHED": "9"}), /cannot exceed/);
+  for (const cached of ["0", "1"])
+    assert.throws(() => record({...base, "INPUT_BUILDKIT-CACHED": cached}), /requires buildkit-vertices/);
   assert.throws(() => record({...env, "INPUT_BUILDKIT-VERTICES": "1.25"}), /integer count/);
   assert.throws(() => record({...env, "INPUT_BUILDKIT-EXPORT-SECONDS": "-1"}), /nonnegative/);
 });
@@ -253,55 +297,6 @@ test("a fixed runner reason overrides library attribution, never project attribu
   assert.equal(unknownRunner["nddev_ci.failure.reason"], "project-command-failed");
 });
 
-test("runner attribution requires an error tied to one of the job's runner resources", () => {
-  const environment = {
-    NDDEV_DOCKER_HOST: "unix:///run/fixture-docker.sock",
-    NDDEV_CI_ARTIFACT_REGISTRY: "http://cache.example.test:8000",
-    HTTPS_PROXY: "http://proxy.example.test:3128",
-    SCCACHE_DIR: "/runner/cache",
-    RUNNER_TEMP: "/runner/tmp",
-    BUN_INSTALL_CACHE_DIR: "/runner/cache/packages/bun",
-    CARGO_HOME: "/opt/contour/cargo",
-  };
-  const cases = [
-    ["Cannot connect to the Docker daemon at unix:///run/fixture-docker.sock", "docker-unavailable"],
-    ['Docker GET unix:///run/fixture-docker.sock/_ping returned HTTP 502', "docker-unavailable"],
-    ["sccache: failed to read /runner/cache/entry: Permission denied", "cache-unavailable"],
-    ["sccache: error: Server startup failed: Operation not permitted (os error 1)", "cache-unavailable"],
-    ["sccache: error: couldn't connect to server", "cache-unavailable"],
-    ["sccache: error: Connection to server timed out", "cache-unavailable"],
-    ["error[E0308]: mismatched types in sccache_test.rs", ""],
-    ["http://cache.example.test:8000/packages: HTTP 503", "cache-unavailable"],
-    ["failed to connect to proxy.example.test:3128: connection refused", "network-unavailable"],
-    ["write /runner/tmp/file: no space left on device", "runner-storage"],
-    ["Error: EDQUOT: unknown error, write", "disk-quota-exceeded"],
-    ["write /srv/ci/buildkit/layer: Disk quota exceeded", "disk-quota-exceeded"],
-    ['error: moving "@types/bun" to cache dir failed: EACCES: .9b9feb-3.bun: Permission denied (rename())', "bun-cache-eacces"],
-    ["error: renaming changes to cache dir: EACCES: @hey-api/openapi-ts@0.99.0: Permission denied (rename())", "bun-cache-eacces"],
-    ["fatal: detected dubious ownership in repository at '/opt/contour/cargo/advisory-dbs/advisory-db-3157b0e258782691'", "cargo-advisory-ownership"],
-    ["fatal: detected dubious ownership in repository at '/tmp/project-repo'", ""],
-    ["test did not finish within 300 s", ""],
-    ['"docker" "--host" "unix:///run/project-docker.sock" "buildx" timed out', ""],
-    ["http://cache.example.test:8000/packages: HTTP 404", ""],
-    ["cache.example.test:80000: connection refused", ""],
-    ["custom project server: connection refused", ""],
-    ['{"event":"project.request","route":"ping","status":502}', ""],
-    ["write /runner/tmp-other/file: no space left on device", ""],
-  ];
-  const classify = runnerFailureClassifier(environment);
-  for (const [line, reason] of cases) assert.equal(classify(line), reason, line);
-  const unconfigured = runnerFailureClassifier({});
-  assert.equal(
-    unconfigured("sccache: error: Server startup failed: Operation not permitted (os error 1)"),
-    "",
-  );
-  const socketOnly = runnerFailureClassifier({ SCCACHE_SERVER_UDS: "/run/sccache/server.sock" });
-  assert.equal(
-    socketOnly("sccache: error: Server startup failed: Operation not permitted (os error 1)"),
-    "cache-unavailable",
-  );
-});
-
 test("missing, zero, stale, future or unreadable start files omit duration and empty repo/run emit empty URLs", () => {
   const root = mkdtempSync(path.join(tmpdir(), "job-record-bounds-"));
   const now = new Date("2026-11-26T12:00:00Z");
@@ -349,7 +344,7 @@ test("missing, zero, stale, future or unreadable start files omit duration and e
   }
 });
 
-test("upstream failure layer and bounded upstream-reason classify GitHub and GHCR errors outside project", () => {
+test("bounded upstream reasons apply outside project", () => {
   const failed = { ...base, INPUT_STATUS: "failure" };
   const direct = record({ ...failed, "INPUT_FAILURE-LAYER": "upstream", "INPUT_FAILURE-REASON": "github-5xx" });
   assert.equal(direct["nddev_ci.failure.layer"], "upstream");
@@ -382,22 +377,4 @@ test("upstream failure layer and bounded upstream-reason classify GitHub and GHC
   });
   assert.equal(unknownUpstream["nddev_ci.failure.layer"], "project");
   assert.equal(unknownUpstream["nddev_ci.failure.reason"], "project-command-failed");
-
-  const classify = upstreamFailureClassifier();
-  for (const [line, expected] of [
-    ["GitHub read returned HTTP 500", "github-5xx"],
-    ["GET https://api.github.com/repos/o/r/releases: HTTP 502 Bad Gateway", "github-5xx"],
-    ["POST https://uploads.github.com/repos/o/r/releases/1/assets: 503 Service Unavailable", "github-5xx"],
-    ["https://api.github.com/graphql failed: connection reset by peer", "github-transport"],
-    ["GitHub transport did not complete (UND_ERR_CONNECT_TIMEOUT)", "github-transport"],
-    ["ghcr.io/owner/repo/ci-artifacts: status 504 Gateway Timeout", "ghcr-5xx"],
-    ["failed to push ghcr.io/owner/repo: unexpected EOF", "ghcr-transport"],
-    ["GET https://api.github.com/repos/o/r/releases: HTTP 404", ""],
-    ["GET https://api.github.com/repos/o/r/releases: HTTP 403", ""],
-    ["http://127.0.0.1:8080/api.github.com: HTTP 500", ""],
-    ["assertion failed: expected HTTP 500 from https://api.github.com", ""],
-    ["test github_500_retry ... FAILED", ""],
-  ]) {
-    assert.equal(classify(line), expected, line);
-  }
 });

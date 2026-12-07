@@ -144,7 +144,7 @@ jobs:
           done
           echo "name=ghcr.io/${OWNER,,}/$IMAGE" >> "$GITHUB_OUTPUT"
           date +%s > "$RUNNER_TEMP/nddev-ci-started"
-          : > "$RUNNER_TEMP/nddev-ci-queue-seconds"
+          [ -e "$RUNNER_TEMP/nddev-ci-queue-seconds" ] || : > "$RUNNER_TEMP/nddev-ci-queue-seconds"
           [ "$RUNNER_OS" = Linux ] || { echo "::error::images require a native Linux runner"; exit 1; }
           case "$(uname -m)" in
             x86_64) echo "platform=linux/amd64" >> "$GITHUB_OUTPUT" ;;

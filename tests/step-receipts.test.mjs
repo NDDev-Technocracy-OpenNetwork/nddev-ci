@@ -294,18 +294,27 @@ test("the default workflow input leaves CACHE_EPOCH effective", async () => {
 });
 
 test("without a gateway receipts are bypassed, not reused or canary sampled", async () => {
-  const session = await buildReceiptSession({ GITHUB_REF: "refs/heads/dev" }, {}, {
+  const deps = {
     deps: {
       gitTreeState: () => ({ treeSha: headSha, dirty: false, lockfilesDigest: "" }),
       resolveWorkflowSha: () => wfSha,
       fetchChangedFiles: async () => [],
       computeToolchainAndRunnerDigests: () => ({}),
     },
-  });
+  };
+  const environment = { GITHUB_REF: "refs/heads/dev", RUNNER_ENVIRONMENT: "self-hosted", PRIVATE_REPO: "true" };
+  const session = await buildReceiptSession(environment, {}, deps);
   assert.deepEqual(session.bypass, { bypass: true, reason: "no-gateway" });
   assert.equal(session.canary, false);
   assert.deepEqual(await lookupStepInSession(session, {}), { hit: false, reason: "no-gateway" });
   assert.deepEqual(await lookupGatewayReceipt({ gatewayUrl: "" }), { hit: false, reason: "no-gateway" });
+  assert.deepEqual(await lookupGatewayReceipt({}), { hit: false, reason: "no-gateway" });
+  for (const gatewayUrl of ["not a URL", "ftp://example.test"]) {
+    const malformed = await buildReceiptSession({...environment, NDDEV_CI_RECEIPT_GATEWAY: gatewayUrl}, {}, deps);
+    assert.deepEqual(malformed.bypass, { bypass: true, reason: "unavailable" });
+    assert.deepEqual(await lookupStepInSession(malformed, {}), { hit: false, reason: "unavailable" });
+    assert.deepEqual(await lookupGatewayReceipt({gatewayUrl}), { hit: false, reason: "unavailable" });
+  }
   const temp = mkdtempSync(path.join(tmpdir(), "no-gateway-"));
   try {
     await checkPrepare({ RUNNER_TEMP: temp, GITHUB_OUTPUT: path.join(temp, "output") });

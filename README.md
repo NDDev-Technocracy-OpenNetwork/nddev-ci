@@ -719,7 +719,8 @@ carries that code. The record message and job summary use the resolved result.
 The runner can
 provide `NDDEV_CI_QUEUE_SECONDS` and `NDDEV_CI_TELEMETRY_FILE`. When the queue variable
 is unset, the record reads the optional `queue-file` (default `runner.temp/nddev-ci-queue-seconds`);
-prepare initializes it empty so missing measurements remain unknown. Hosted jobs keep the
+prepare creates it only if absent, preserving a runner-supplied measurement. Malformed file values
+are warned about and omitted. Hosted jobs keep the
 record in the job log. The execution controller owns the SDK, device and generation
 provenance added at collection. [telemetry](actions/telemetry/action.yml) disables
 outside telemetry in every job.

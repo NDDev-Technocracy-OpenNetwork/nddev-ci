@@ -132,11 +132,18 @@ export function record(environment, now = new Date()) {
     }
   }
   const started = input("started-file");
-  const queueFile = input("queue-file");
-  const queued = environment.NDDEV_CI_QUEUE_SECONDS ?? readMeasuredFile(queueFile);
-  if (queued !== "") {
-    document["nddev_ci.queue_seconds"] = nonnegative(queued,
-      environment.NDDEV_CI_QUEUE_SECONDS === undefined ? "queue-file" : "NDDEV_CI_QUEUE_SECONDS");
+  const queued = environment.NDDEV_CI_QUEUE_SECONDS;
+  if (queued !== undefined) {
+    if (queued !== "") document["nddev_ci.queue_seconds"] = nonnegative(queued, "NDDEV_CI_QUEUE_SECONDS");
+  } else {
+    const measured = readMeasuredFile(input("queue-file"));
+    if (measured !== "") {
+      try {
+        document["nddev_ci.queue_seconds"] = nonnegative(measured, "queue-file");
+      } catch {
+        console.warn("::warning::Ignoring malformed queue-file measurement.");
+      }
+    }
   }
   for (const [name, key] of [
     ["buildkit-vertices", "vertices"], ["buildkit-cached", "cached"], ["buildkit-export-seconds", "export_seconds"],
@@ -149,6 +156,8 @@ export function record(environment, now = new Date()) {
       document[`nddev_ci.buildkit.${key}`] = measured;
     }
   }
+  if (document["nddev_ci.buildkit.cached"] !== undefined && document["nddev_ci.buildkit.vertices"] === undefined)
+    throw new Error("buildkit-cached requires buildkit-vertices");
   if (document["nddev_ci.buildkit.cached"] > document["nddev_ci.buildkit.vertices"])
     throw new Error("buildkit-cached cannot exceed buildkit-vertices");
   if (started) {
@@ -234,7 +243,7 @@ export function main(environment = process.env, { now = new Date(), log = consol
   const queue = document["nddev_ci.queue_seconds"];
   const layer = document["nddev_ci.failure.layer"];
   const reason = document["nddev_ci.failure.reason"];
-  const cache = Object.entries(document).filter(([key]) => key.startsWith("nddev_ci.sccache."))
+  const cache = Object.entries(document).filter(([key, value]) => key.startsWith("nddev_ci.sccache.") && typeof value === "number")
     .map(([key, value]) => `${key.slice("nddev_ci.sccache.".length)} ${value}`).join(", ");
   if (environment.GITHUB_STEP_SUMMARY)
     appendFileSync(environment.GITHUB_STEP_SUMMARY, [

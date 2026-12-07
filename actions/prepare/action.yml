@@ -180,7 +180,7 @@ runs:
       run: |
         set -euo pipefail
         date +%s > "$RUNNER_TEMP/nddev-ci-started"
-        if [ -n "$QUEUE_FILE" ]; then : > "$QUEUE_FILE"; fi
+        if [ -n "$QUEUE_FILE" ]; then [ -e "$QUEUE_FILE" ] || : > "$QUEUE_FILE"; fi
         # No absolute path, home, parent or hidden name. macOS runs bash 3.2.
         inside() {
           while IFS= read -r line || [ -n "$line" ]; do
