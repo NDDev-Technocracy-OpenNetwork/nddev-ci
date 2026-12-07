@@ -72,6 +72,10 @@ on:
       fetch-depth:
         type: number
         default: 1
+      lfs:
+        description: Download Git LFS objects during checkout.
+        type: boolean
+        default: false
       node-version:
         description: Optional exact Node SDK version.
         type: string
@@ -312,6 +316,7 @@ jobs:
           sparse-checkout: ${{ inputs.sparse-checkout }}
           sparse-checkout-cone-mode: ${{ inputs.sparse-checkout-cone-mode }}
           submodules: ${{ inputs.submodules }}
+          lfs: ${{ inputs.lfs }}
           repository-token: ${{ inputs.repository-token }}
           read-keys: ${{ secrets.read-keys }}
           read-app-client-id: ${{ inputs.read-app-client-id }}

@@ -315,7 +315,10 @@ source information. Static linking or modifications need review. The scanner doe
 not infer these use and distribution conditions.
 
 Checkout inputs support projects that read history or omit generated trees; `submodules` checks
-out public submodules at their recorded commits for a superproject's checks.
+out public submodules at their recorded commits for a superproject's checks, and `lfs: true`
+downloads Git LFS objects during checkout (disabled by default in `check.yml`, `recipe.yml`,
+`nextest-shards.yml` and `actions/prepare` so callers that do not opt in pay no extra checkout
+work).
 `diagnostics` uploads named workspace reports on failure in public repositories; private
 repositories skip the upload and use the job log. Release artifacts are uploaded only after
 successful non-PR checks.
@@ -460,8 +463,12 @@ another standard Ubuntu 24.04 or 26.04 image.
 [hosted-sdk](actions/hosted-sdk/action.yml) prepares only selected exact Node, Python,
 uv, Bun, Rust, Temurin Java, Go, standalone Dart, stable Flutter, .NET, Ruby or Android SDK
 versions (`android-sdk`, or `android` / `android-*` in `toolchains`) and selected
-`name@version` command-line tools. Managed runners verify those selections against
-their prepared SDK, without sudo or global installation. A managed SDK keeps every Python
+`name@version` command-line tools. [managed-sdk](actions/managed-sdk/action.yml) runs only the
+managed validation and verification steps with no external setup actions or post-job cleanup
+hooks; [prepare](actions/prepare/action.yml) routes managed runners there and external runners to
+[hosted-sdk](actions/hosted-sdk/action.yml), which remains directly callable for compatibility.
+Managed runners verify those selections against their prepared SDK, without sudo or global
+installation. A managed SDK keeps every Python
 line in uv's `UV_PYTHON_INSTALL_DIR`; the selected line goes first on `PATH` and becomes
 `UV_PYTHON`. Without it, the `python` on `PATH` must have that version. External runners bootstrap
 them through the pinned upstream actions or verified official release manifests (Flutter,

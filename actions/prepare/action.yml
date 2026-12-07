@@ -83,6 +83,9 @@ inputs:
       be readable with the job's token, as public repositories are. 'exact' materializes direct
       gitlinks after source credentials are ready, fetching their recorded revisions on clean slots.
     default: 'false'
+  lfs:
+    description: "'true' downloads Git LFS objects during checkout."
+    default: 'false'
   repository-token:
     description: >-
       'true' gives the project's commands the job's own token as GITHUB_TOKEN, reading only this repository.
@@ -213,6 +216,7 @@ runs:
         sparse-checkout: ${{ inputs.sparse-checkout }}
         sparse-checkout-cone-mode: ${{ inputs.sparse-checkout-cone-mode }}
         submodules: ${{ inputs.submodules != 'exact' && inputs.submodules || 'false' }}
+        lfs: ${{ inputs.lfs == 'true' }}
 
     - name: Outside telemetry off
       uses: $/actions/telemetry
@@ -405,7 +409,32 @@ runs:
         managed: ${{ inputs.managed }}
         just-version: ${{ inputs.just-version }}
 
+    - name: Verify declared managed SDKs
+      if: inputs.managed == 'true' || (inputs.managed == '' && runner.environment == 'self-hosted')
+      uses: $/actions/managed-sdk
+      with:
+        # jscpd:ignore-start -- shared SDK input forwarding for managed and hosted paths
+        managed: ${{ inputs.managed }}
+        toolchains: ${{ inputs.toolchains }}
+        node-version: ${{ inputs.node-version }}
+        python-version: ${{ inputs.python-version }}
+        uv-version: ${{ inputs.uv-version }}
+        bun-version: ${{ inputs.bun-version }}
+        rust-version: ${{ inputs.rust-version }}
+        rust-components: ${{ inputs.rust-components }}
+        rust-targets: ${{ inputs.rust-targets }}
+        java-version: ${{ inputs.java-version }}
+        go-version: ${{ inputs.go-version }}
+        dart-version: ${{ inputs.dart-version }}
+        flutter-version: ${{ inputs.flutter-version }}
+        dotnet-version: ${{ inputs.dotnet-version }}
+        ruby-version: ${{ inputs.ruby-version }}
+        android-sdk: ${{ inputs.android-sdk }}
+        tools: ${{ inputs.tools }}
+        # jscpd:ignore-end
+
     - name: Prepare or verify declared SDKs
+      if: ${{ !(inputs.managed == 'true' || (inputs.managed == '' && runner.environment == 'self-hosted')) }}
       uses: $/actions/hosted-sdk
       with:
         # jscpd:ignore-start -- shared actions/hosted-sdk input forwarding

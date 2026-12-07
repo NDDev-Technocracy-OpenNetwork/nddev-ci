@@ -157,6 +157,10 @@ on:
         description: "'true' checks out the submodules at their recorded commits, 'recursive' theirs too; they must be readable with the job's token, as public repositories are."
         type: string
         default: "false"
+      lfs:
+        description: Download Git LFS objects during checkout.
+        type: boolean
+        default: false
       diagnostics:
         description: >-
           Workspace-relative report files or folders, one per line, kept for 14 days when the check
@@ -570,6 +574,7 @@ jobs:
           sparse-checkout: ${{ inputs.sparse-checkout }}
           sparse-checkout-cone-mode: ${{ inputs.sparse-checkout-cone-mode }}
           submodules: ${{ inputs.submodules }}
+          lfs: ${{ inputs.lfs }}
           repository-token: ${{ inputs.repository-token }}
           read-keys: ${{ secrets.read-keys }}
           read-app-client-id: ${{ inputs.read-app-client-id }}
