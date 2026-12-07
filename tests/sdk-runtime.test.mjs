@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import { main, verify } from "../actions/hosted-sdk/run.mjs";
 import { writeSdkRegistry } from "./fixtures/sdk-registry.mjs";
 
@@ -137,4 +138,97 @@ test("Java verification checks the installed runtime build rather than only its 
   assert.equal(verify(environment).versions.java, selected);
   assert.equal(verify({...environment, SDK_JAVA_VERSION: version}).versions.java, version);
   assert.throws(() => verify({...environment, SDK_JAVA_VERSION: version + "+" + (Number(build) + 1)}), /selected java/);
+});
+
+function actionInputDefaults(source) {
+  const lines = source.split("\n");
+  const start = lines.indexOf("inputs:");
+  assert.notEqual(start, -1, "action must declare inputs");
+  const defaults = {};
+  let current = null;
+  for (const line of lines.slice(start + 1)) {
+    if (line.trim() === "" || line.trimStart().startsWith("#")) continue;
+    if (!line.startsWith("  ")) break;
+    const key = line.match(/^  ([a-z0-9-]+):$/)?.[1];
+    if (key) {
+      current = key;
+      defaults[current] = undefined;
+      continue;
+    }
+    const def = current && line.match(/^    default: (.+)$/)?.[1];
+    if (def !== undefined) defaults[current] = def;
+  }
+  return defaults;
+}
+
+function validateEnvMap(source) {
+  const block = source.split("- name: Validate exact SDK selections\n")[1]?.split("\n      with:")[0];
+  assert.ok(block, "validate step must exist");
+  const envSection = block.split("\n      env:\n")[1];
+  assert.ok(envSection, "validate step must define env");
+  return Object.fromEntries(
+    envSection.split("\n").filter((line) => /^        [A-Z0-9_]+: /.test(line)).map((line) => {
+      const idx = line.indexOf(":");
+      return [line.slice(0, idx).trim(), line.slice(idx + 1).trim()];
+    }),
+  );
+}
+
+test("managed-sdk declares zero external actions or post hooks and mirrors hosted-sdk inputs", () => {
+  const managed = readFileSync(new URL("../actions/managed-sdk/action.yml", import.meta.url), "utf8");
+  const hosted = readFileSync(new URL("../actions/hosted-sdk/action.yml", import.meta.url), "utf8");
+
+  const usesTargets = [...managed.matchAll(/^\s*(?:- )?uses:\s+(\S+)$/gm)].map((match) => match[1]);
+  assert.deepEqual(usesTargets, ["$/actions/hosted-sdk-step", "$/actions/hosted-sdk-step"]);
+  const steps = [...managed.matchAll(/uses: \$\/actions\/hosted-sdk-step[\s\S]*?\n        step: ([\w-]+)/g)]
+    .map((match) => match[1]);
+  assert.deepEqual(steps, ["validate", "verify"]);
+  assert.match(managed, /^  using: composite$/m);
+  assert.doesNotMatch(managed, /^\s*post(?:-if)?:/m);
+  assert.match(managed, /^outputs:\n  receipt:\n    description: [^\n]+\n    value: \$\{\{ steps\.verify\.outputs\.receipt \}\}$/m);
+  assert.deepEqual(actionInputDefaults(managed), actionInputDefaults(hosted));
+  assert.deepEqual(validateEnvMap(managed), validateEnvMap(hosted));
+});
+
+test("prepare routes managed runners to managed-sdk and external runners to hosted-sdk with all SDK inputs", () => {
+  const prepare = readFileSync(new URL("../actions/prepare/action.yml", import.meta.url), "utf8");
+  const managedInputs = Object.keys(actionInputDefaults(
+    readFileSync(new URL("../actions/managed-sdk/action.yml", import.meta.url), "utf8"),
+  )).sort();
+  const blocks = prepare.split("\n    - name: ");
+  const inspectStep = (target) => {
+    const step = blocks.find((entry) => entry.includes(`uses: $/actions/${target}\n`));
+    assert.ok(step, `prepare must invoke $/actions/${target}`);
+    const rawIf = step.match(/^      if: (.+)$/m)?.[1];
+    assert.ok(rawIf, `${target} step in prepare needs an if condition`);
+    const expression = rawIf.startsWith("${{") ? rawIf.slice(3, -2).trim() : rawIf;
+    const withSection = step.split("\n      with:\n")[1] ?? "";
+    const passed = withSection
+      .split("\n")
+      .filter((line) => /^        [a-z0-9-]+: /.test(line))
+      .map((line) => line.trim().split(":")[0])
+      .sort();
+    assert.deepEqual(passed, managedInputs, `${target} step in prepare must forward every SDK input`);
+    return (managed, environment) => runInNewContext(expression, {
+      inputs: { managed },
+      runner: { environment },
+    });
+  };
+
+  const runsManaged = inspectStep("managed-sdk");
+  const runsHosted = inspectStep("hosted-sdk");
+  const cases = [
+    ["true", "self-hosted", true, false],
+    ["true", "github-hosted", true, false],
+    ["", "self-hosted", true, false],
+    ["", "github-hosted", false, true],
+    ["false", "self-hosted", false, true],
+    ["false", "github-hosted", false, true],
+    ["invalid", "self-hosted", false, true],
+  ];
+  for (const [managed, environment, expectManaged, expectHosted] of cases) {
+    assert.equal(runsManaged(managed, environment), expectManaged, `managed-sdk (${managed}, ${environment})`);
+    assert.equal(runsHosted(managed, environment), expectHosted, `hosted-sdk (${managed}, ${environment})`);
+    assert.notEqual(runsManaged(managed, environment), runsHosted(managed, environment), `mutually exclusive (${managed}, ${environment})`);
+  }
 });

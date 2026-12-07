@@ -99,7 +99,7 @@ test("every preparation reusable workflow receives protected registry input ahea
     assert.match(text, /environment:\s*\$\{\{ (?:inputs\.mode != 'public-hosted' && github\.event\.repository\.private && )?inputs\.registry-commit != '' && format\('registry-input-\{0\}', inputs\.registry-commit\) \|\| '' \}\}/, `${wf} binds registry-input environment`);
   }
 
-  // Inside actions/prepare, registry-input runs strictly ahead of frontend, hosted-sdk and image-builder.
+  // Inside actions/prepare, registry-input runs strictly ahead of frontend, managed-sdk, hosted-sdk and image-builder.
   const prepare = read("actions/prepare/action.yml");
   const receiver = read("actions/registry-input/action.yml");
   for (const ordinal of ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"]) {
@@ -110,7 +110,7 @@ test("every preparation reusable workflow receives protected registry input ahea
   }
   const regPos = prepare.indexOf("uses: $/actions/registry-input");
   assert.notEqual(regPos, -1, "actions/prepare invokes $/actions/registry-input");
-  for (const target of ["uses: $/actions/frontend", "uses: $/actions/hosted-sdk", "uses: $/actions/image-builder"]) {
+  for (const target of ["uses: $/actions/frontend", "uses: $/actions/managed-sdk", "uses: $/actions/hosted-sdk", "uses: $/actions/image-builder"]) {
     const targetPos = prepare.indexOf(target);
     assert.ok(regPos < targetPos, `actions/prepare must run registry-input before ${target}`);
   }

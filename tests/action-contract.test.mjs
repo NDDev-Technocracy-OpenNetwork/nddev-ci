@@ -436,3 +436,33 @@ test("prepare full-history keeps complete blobs when fetch-depth is already 0", 
   assert.equal(evalExpr(filterMatch[1], { fullHistory: "true", fetchDepth: "0", filter: "blob:none" }), "blob:none");
   assert.equal(evalExpr(filterMatch[1], { fullHistory: "false", fetchDepth: "1", filter: "" }), "");
 });
+
+test("opt-in lfs defaults to false everywhere and forwards cleanly to checkout", () => {
+  const prepare = read("actions/prepare/action.yml");
+  assert.match(prepare, /^  lfs:\n    description: [^\n]+\n    default: 'false'$/m);
+  const checkout = prepare.split("- uses: actions/checkout@")[1]?.split("\n\n")[0];
+  assert.ok(checkout, "actions/prepare must call actions/checkout");
+  const lfsExpr = checkout.match(/^        lfs: \$\{\{ (.+) \}\}$/m)?.[1];
+  assert.ok(lfsExpr, "actions/checkout in prepare must receive an lfs expression");
+  const evalLfs = (value) => runInNewContext(lfsExpr, { inputs: { lfs: value } });
+  assert.equal(evalLfs("false"), false);
+  assert.equal(evalLfs(""), false);
+  assert.equal(evalLfs("true"), true);
+  assert.equal(evalLfs("yes"), false);
+
+  for (const [workflow, expectedPasses] of [
+    [".github/workflows/check.yml", 1],
+    [".github/workflows/recipe.yml", 1],
+    [".github/workflows/nextest-shards.yml", 2],
+  ]) {
+    const source = read(workflow);
+    assert.match(source, /^      lfs:\n        description: [^\n]+\n        type: boolean\n        default: false$/m, `${workflow} declares boolean lfs default false`);
+    const prepareCalls = all.filter((call) => call.path === workflow && call.target === "actions/prepare");
+    assert.equal(prepareCalls.length, expectedPasses, `${workflow} prepare call count`);
+    for (const call of prepareCalls) {
+      assert.ok(call.keys.includes("lfs"), `${workflow}:${call.line} forwards lfs to actions/prepare`);
+    }
+    const forwardedLines = source.split("\n").filter((line) => line.trim() === "lfs: ${{ inputs.lfs }}");
+    assert.equal(forwardedLines.length, expectedPasses, `${workflow} passes inputs.lfs cleanly`);
+  }
+});

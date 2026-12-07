@@ -101,6 +101,10 @@ on:
         description: Checkout submodule mode (false, true, recursive, exact).
         type: string
         default: 'false'
+      lfs:
+        description: Download Git LFS objects during checkout.
+        type: boolean
+        default: false
       timeout-minutes:
         description: Maximum duration for each archive or shard job.
         type: number
@@ -198,6 +202,7 @@ jobs:
           just-version: ${{ inputs.just-version }}
           working-directory: ${{ inputs.working-directory }}
           submodules: ${{ inputs.submodules }}
+          lfs: ${{ inputs.lfs }}
           read-keys: ${{ secrets.read-keys }}
           read-app-client-id: ${{ inputs.read-app-client-id }}
           read-app-installation-id: ${{ inputs.read-app-installation-id }}
@@ -293,6 +298,7 @@ jobs:
           just-version: ${{ inputs.just-version }}
           working-directory: ${{ inputs.working-directory }}
           submodules: ${{ inputs.submodules }}
+          lfs: ${{ inputs.lfs }}
           rust-version: ${{ inputs.rust-version }}
           tools: ${{ inputs.tools }}
           tool-assets: ${{ inputs.tool-assets }}
