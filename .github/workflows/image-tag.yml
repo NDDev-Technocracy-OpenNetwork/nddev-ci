@@ -14,6 +14,7 @@ on:
         description: The release tag, such as release.yml's tag output.
         type: string
         required: true
+      # jscpd:ignore-start -- reusable workflows declare the same caller runner input contract
       runner-release:
         description: Managed release job label; empty uses the configured release lane.
         type: string
@@ -22,6 +23,7 @@ on:
         description: Legacy work label; release jobs use runner-release or the configured release lane.
         type: string
         default: ''
+      # jscpd:ignore-end
       # jscpd:ignore-start -- shared protected registry inputs and secrets
       registry-commit:
         description: Exact commit of the protected registry input selected by the caller.

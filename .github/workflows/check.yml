@@ -73,6 +73,7 @@ on:
         description: Optional tool-download registry; empty uses the runner setting or official upstream sources.
         type: string
         default: ''
+      # jscpd:ignore-start -- reusable workflows declare the same caller runner input contract
       runner-light:
         description: Managed label for light jobs; empty uses the configured light lane or runner.
         type: string
@@ -103,6 +104,7 @@ on:
           ubuntu-26.04 or ubuntu-26.04-arm.
         type: string
         default: ubuntu-24.04
+      # jscpd:ignore-end
       timeout-minutes:
         description: How long the check may run.
         type: number

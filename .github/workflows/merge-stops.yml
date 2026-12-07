@@ -45,6 +45,7 @@ on:
         description: Artifact mirror for managed merge stops. An empty input uses the runner setting.
         type: string
         default: ''
+      # jscpd:ignore-start -- reusable workflows declare the same caller runner input contract
       runner-light:
         description: Managed label for light jobs; empty uses the configured light lane or runner.
         type: string
@@ -71,6 +72,7 @@ on:
           ubuntu-26.04 or ubuntu-26.04-arm.
         type: string
         default: ubuntu-24.04
+      # jscpd:ignore-end
       upstream-branch:
         description: Optional branch in this repository that mirrors a fork's upstream; its commit ancestry is skipped by authorship.
         type: string

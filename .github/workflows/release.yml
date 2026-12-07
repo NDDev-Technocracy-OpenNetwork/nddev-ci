@@ -46,6 +46,7 @@ on:
         description: How long a still running qualifying check is awaited.
         type: number
         default: 30
+      # jscpd:ignore-start -- reusable workflows declare the same caller runner input contract
       runner-release:
         description: Managed release job label; empty uses the configured release lane.
         type: string
@@ -54,6 +55,7 @@ on:
         description: Legacy work label; release jobs use runner-release or the configured release lane.
         type: string
         default: ''
+      # jscpd:ignore-end
     secrets:
       artifact-token:
         description: Optional separate credential for the declared artifact transport.
