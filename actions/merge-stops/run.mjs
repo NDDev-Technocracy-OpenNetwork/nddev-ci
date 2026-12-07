@@ -162,28 +162,60 @@ export function collectActionCheckFiles(cwd) {
       });
     }
   }
-  const actionsRoot = path.join(cwd, ".github", "actions");
-  if (existsSync(actionsRoot)) {
-    const walk = (dir) => {
-      for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-        const full = path.join(dir, entry.name);
-        if (entry.isDirectory()) walk(full);
-        else if (entry.isFile() && (entry.name === "action.yml" || entry.name === "action.yaml")) {
-          const rel = path.relative(cwd, full).split(path.sep).join("/");
-          files.push({ path: rel, content: readFileSync(full, "utf8") });
-        }
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && (entry.name === "action.yml" || entry.name === "action.yaml")) {
+        const rel = path.relative(cwd, full).split(path.sep).join("/");
+        files.push({ path: rel, content: readFileSync(full, "utf8") });
       }
-    };
-    walk(actionsRoot);
+    }
+  };
+  for (const root of [path.join(cwd, ".github", "actions"), path.join(cwd, "actions")]) {
+    if (existsSync(root)) walk(root);
   }
   return files;
 }
 
-async function runWorkflows({ cwd, env, binDir }) {
+function checkRegistryActions({ cwd, env, chunks }) {
+  let stops = 0;
+  const snapshot = loadRegistrySnapshot(env);
+  if (snapshot) {
+    const workflowFiles = collectActionCheckFiles(cwd);
+    const actionCheck = checkWorkflowActions(snapshot, workflowFiles);
+    if (actionCheck.violations.length > 0) {
+      const baseRef = env.MERGE_STOPS_BASE || env.INPUT_BASE || "";
+      const baseViolations = new Set();
+      if (/^[0-9a-f]{40}$/.test(baseRef)) {
+        const baseFiles = [];
+        for (const wf of workflowFiles) {
+          const blob = spawnSync("git", ["cat-file", "blob", `${baseRef}:${wf.path}`], { cwd, env, encoding: "utf8" });
+          if (blob.status === 0) baseFiles.push({ path: wf.path, content: blob.stdout });
+        }
+        for (const item of checkWorkflowActions(snapshot, baseFiles).violations) {
+          baseViolations.add(`${item.path}:${item.uses}`);
+        }
+      }
+      for (const violation of actionCheck.violations) {
+        const isExisting = baseViolations.has(`${violation.path}:${violation.uses}`);
+        const level = isExisting ? "warning" : "error";
+        chunks.push(`::${level}::Registry action check (${violation.path}:${violation.line}): ${violation.reason}`);
+        if (!isExisting) stops += 1;
+      }
+    }
+  }
+
+  return stops;
+}
+
+export async function runWorkflows({ cwd, env, binDir }) {
   const hasWorkflows = existsSync(path.join(cwd, ".github", "workflows"));
   const hasActions = existsSync(path.join(cwd, ".github", "actions"));
   if (!hasWorkflows && !hasActions) {
-    return { status: 0, output: "No workflows in this repository.\n" };
+    const chunks = ["No workflows in this repository."];
+    const stops = existsSync(path.join(cwd, "actions")) ? checkRegistryActions({ cwd, env, chunks }) : 0;
+    return { status: stops > 0 ? 1 : 0, output: chunks.join("\n") + "\n" };
   }
   const expectedShellcheck = path.join(binDir, "shellcheck");
   const resolved = spawnSync("bash", ["-c", "command -v shellcheck"], { cwd, env, encoding: "utf8" });
@@ -246,31 +278,7 @@ async function runWorkflows({ cwd, env, binDir }) {
     if (level === "warning" || level === "error") stops += 1;
   }
 
-  const snapshot = loadRegistrySnapshot(env);
-  if (snapshot) {
-    const workflowFiles = collectActionCheckFiles(cwd);
-    const actionCheck = checkWorkflowActions(snapshot, workflowFiles);
-    if (actionCheck.violations.length > 0) {
-      const baseRef = env.MERGE_STOPS_BASE || env.INPUT_BASE || "";
-      const baseViolations = new Set();
-      if (/^[0-9a-f]{40}$/.test(baseRef)) {
-        const baseFiles = [];
-        for (const wf of workflowFiles) {
-          const blob = spawnSync("git", ["cat-file", "blob", `${baseRef}:${wf.path}`], { cwd, env, encoding: "utf8" });
-          if (blob.status === 0) baseFiles.push({ path: wf.path, content: blob.stdout });
-        }
-        for (const item of checkWorkflowActions(snapshot, baseFiles).violations) {
-          baseViolations.add(`${item.path}:${item.uses}`);
-        }
-      }
-      for (const violation of actionCheck.violations) {
-        const isExisting = baseViolations.has(`${violation.path}:${violation.uses}`);
-        const level = isExisting ? "warning" : "error";
-        chunks.push(`::${level}::Registry action check (${violation.path}:${violation.line}): ${violation.reason}`);
-        if (!isExisting) stops += 1;
-      }
-    }
-  }
+  stops += checkRegistryActions({ cwd, env, chunks });
 
   return { status: stops > 0 ? 1 : 0, output: chunks.join("\n") + (chunks.length ? "\n" : "") };
 }
