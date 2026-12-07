@@ -103,7 +103,7 @@ export async function runPlan(environment = process.env, deps = {}) {
     if (planMatchesTarget(environment, target)) {
       return { matched: true, runnerDigest: session.runnerDigest, toolchainDigest: session.toolchainDigest };
     }
-    if (target.environment !== "self-hosted" || !target.profile) return { matched: false };
+    if (target?.environment !== "self-hosted" || !target.profile) return { matched: false };
     if (!remoteDigests.has(target.profile)) {
       const info = await (deps.fetchGatewayRunnerInfo ?? fetchGatewayRunnerInfo)({
         gatewayUrl: session.gatewayUrl, profile: target.profile, fetchImpl: deps.fetchImpl,
@@ -133,7 +133,8 @@ export async function runPlan(environment = process.env, deps = {}) {
   for (const part of candidateMatrix) {
     const target = targetRunnerForPart({
       privateRepo: session.privateRepo,
-      runner: workflowInputs.runner || "nddev-linux-standart",
+      environment,
+      runner: workflowInputs.runner || environment.NDDEV_CI_WORK_RUNNER || "",
       runnerProfile: workflowInputs["runner-profile"] || "",
       hostedRunner: workflowInputs["hosted-runner"] || "ubuntu-24.04",
       partRunners,

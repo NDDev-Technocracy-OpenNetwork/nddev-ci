@@ -74,7 +74,9 @@ permissions: {}
 jobs:
   index:
     name: index ${{ inputs.image }}
-    runs-on: ${{ !github.event.repository.private && 'ubuntu-24.04' || inputs.runner }}
+    # runner-profile:index
+    runs-on: >-
+      ${{ !github.event.repository.private && 'ubuntu-24.04' || (inputs.runner || vars.NDDEV_CI_RUNNER) }}
     timeout-minutes: 15
     environment: ${{ inputs.registry-commit != '' && format('registry-input-{0}', inputs.registry-commit) || '' }}
     permissions:

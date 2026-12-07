@@ -34,7 +34,7 @@ and build-input labels.
 
 For an image that needs an SSH identity during its build, add
 `"ssh_mount": "dependency-read"` to that image. Omit it for images that
-need no identity. The ID is case-sensitive and uses 1–64 ASCII letters,
+need no identity. The ID is case-sensitive and uses 1-64 ASCII letters,
 digits, dots, underscores or hyphens, starting with a letter or digit.
 The trusted job sets `NDDEV_CI_IMAGE_SSH_SOCKETS` to a JSON object mapping
 IDs to absolute Unix agent socket paths, for example

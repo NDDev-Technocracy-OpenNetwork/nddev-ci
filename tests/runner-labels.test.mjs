@@ -52,6 +52,16 @@ function githubContext({
   };
 }
 
+const runnerVars = {
+  NDDEV_CI_RUNNER: "managed-linux",
+  NDDEV_CI_RUNNER_LIGHT: "managed-light",
+  NDDEV_CI_RUNNER_REGISTRY: "managed-small",
+  NDDEV_CI_RUNNER_RELEASE: "managed-release",
+  NDDEV_CI_RUNNER_MAINTENANCE: JSON.stringify([
+    "managed-bounded", "managed-light", "managed-small", "managed-linux", "managed-mac", "managed-windows",
+  ]),
+};
+
 function route(file, job) {
   const block = read(file).split("# runner-profile:" + job + "\n    runs-on: >-\n")[1].split(/\n    \S/)[0];
   const expression = block.trim().slice(3, -2)
@@ -59,11 +69,15 @@ function route(file, job) {
     .replaceAll("inputs.runner-profile", "inputs['runner-profile']")
     .replaceAll("inputs.hosted-runner", "inputs['hosted-runner']");
   // The emitted expressions use only these four actions primitives and boolean selection.
-  const evaluate = new Function("github", "inputs", "matrix", "contains", "format", "fromJSON", "startsWith", "return (" + expression + ")");
+  const evaluate = new Function("github", "inputs", "vars", "matrix", "contains", "format", "fromJSON", "startsWith", "return (" + expression + ")");
   return (options = {}) => {
-    const { profile = "", runner = "managed-example", hosted = "", group = "", partRunners = {}, mode = "auto" } = options;
+    const { profile = "", runner = "managed-example", hosted = "", group = "", partRunners = {}, mode = "auto",
+      light = "", lightProfile = "", release = "", registry = "", maintenance = "", vars = {} } = options;
     return evaluate(githubContext(options),
-      { runner, mode, "runner-profile": profile, "hosted-runner": hosted, "part-runners": JSON.stringify(partRunners) },
+      { runner, mode, "runner-profile": profile, "hosted-runner": hosted, "part-runners": JSON.stringify(partRunners),
+        "runner-light": light, "runner-light-profile": lightProfile, "runner-release": release,
+        "runner-registry": registry, "runner-maintenance": maintenance },
+      { ...runnerVars, ...vars },
       { part: { group } },
       (values, value) => values.includes(value), (form, value) => form.replace("{0}", value), JSON.parse, startsWith);
   };
@@ -95,31 +109,31 @@ test("a scoped restart moves just the matching work to the same platform", () =>
 test("light jobs follow the cross-architecture Linux light class", () => {
   for (const [file, job] of [["check.yml", "plan"], ["check.yml", "join"], ["merge-stops.yml", "stops"]]) {
     const select = route(file, job);
-    const mac = {runner:"nddev-macos", profile:"macos-arm64"};
-    assert.equal(select({...mac, labels:["runner:github:macos-arm64"]}), "nddev-linux-light");
+    const mac = {runner:"managed-mac", profile:"macos-arm64", lightProfile:"linux-arm64"};
+    assert.equal(select({...mac, labels:["runner:github:macos-arm64"]}), "managed-light");
     assert.equal(select({...mac, labels:["runner:github:linux-arm64"]}), profileHostedLabels["linux-arm64"]);
-    const windows = {runner:"example-windows", profile:"windows-x64"};
-    assert.equal(select({...windows, target:"windows-x64", event:"workflow_dispatch"}), "nddev-linux-light");
+    const windows = {runner:"example-windows", profile:"windows-x64", lightProfile:"linux-x64"};
+    assert.equal(select({...windows, target:"windows-x64", event:"workflow_dispatch"}), "managed-light");
     assert.equal(select({...windows, target:"linux-x64", event:"workflow_dispatch"}), profileHostedLabels["linux-x64"]);
-    assert.equal(select({runner:"nddev-linux-standart", profile:"linux-x64"}), "nddev-linux-light");
-    assert.equal(select({runner:"nddev-linux-small", profile:"linux-x64"}), "nddev-linux-light");
-    assert.equal(select({runner:"nddev-linux-light"}), "nddev-linux-light");
-    assert.equal(select({runner:"nddev-linux-light", labels:["runner:github:linux-x64"]}), profileHostedLabels["linux-x64"]);
+    assert.equal(select({runner:"managed-linux", profile:"linux-x64"}), "managed-light");
+    assert.equal(select({runner:"managed-small", profile:"linux-x64"}), "managed-light");
+    assert.equal(select({runner:"managed-light"}), "managed-light");
+    assert.equal(select({runner:"managed-light", lightProfile:"linux-x64", labels:["runner:github:linux-x64"]}), profileHostedLabels["linux-x64"]);
   }
 });
 
 test("a private check can opt in to per-part runner labels", () => {
   const select = route("check.yml", "check");
-  const partRunners = { check: "nddev-linux-light", test: "nddev-linux-standart" };
+  const partRunners = { check: "managed-light", test: "managed-linux" };
   const args = { event: "push", partRunners, profile: "linux-x64" };
-  assert.equal(select({ ...args, group: "check" }), "nddev-linux-light");
-  assert.equal(select({ ...args, group: "test" }), "nddev-linux-standart");
+  assert.equal(select({ ...args, group: "check" }), "managed-light");
+  assert.equal(select({ ...args, group: "test" }), "managed-linux");
   assert.equal(select({ ...args, group: "build" }), "managed-example");
   assert.equal(select({ ...args, group: "short", event: "pull_request" }), "managed-example");
-  assert.equal(select({ ...args, group: "short", event: "pull_request", partRunners: { short: "nddev-linux-light" } }),
-    "nddev-linux-light");
-  assert.equal(select({ ...args, group: "short", event: "pull_request", partRunners: { short: "nddev-linux-light" },
-    actor: "renovate[bot]", author: "Bot", sender: "Bot" }), "nddev-linux-light-maintenance");
+  assert.equal(select({ ...args, group: "short", event: "pull_request", partRunners: { short: "managed-light" } }),
+    "managed-light");
+  assert.equal(select({ ...args, group: "short", event: "pull_request", partRunners: { short: "managed-light" },
+    actor: "renovate[bot]", author: "Bot", sender: "Bot" }), "managed-light-maintenance");
   assert.equal(select({ ...args, group: "check", privateRepo: false }), profileHostedLabels["linux-x64"]);
   assert.equal(select({ ...args, group: "check", event: "workflow_dispatch", target: "linux-x64" }),
     profileHostedLabels["linux-x64"]);
@@ -150,43 +164,29 @@ test("recipes accept standard hosted Intel macOS images", () => {
 
 test("explicit modes select the stated runner and auto honors an approved fallback", () => {
   for (const select of [route("check.yml", "check"), route("recipe.yml", "recipe"), route("merge-stops.yml", "stops")]) {
-    assert.equal(select({mode: "public-hosted", hosted: "ubuntu-latest"}), "ubuntu-latest");
-    assert.equal(select({mode: "contour", labels: ["runner:github"]}), "managed-example");
+    assert.equal(select({mode: "public-hosted", hosted: "ubuntu-26.04"}), "ubuntu-26.04");
+    assert.equal(select({mode: "contour", labels: ["runner:github"], light: "managed-example"}), "managed-example");
     assert.equal(select({mode: "auto", labels: ["runner:github"]}), "ubuntu-24.04");
     assert.equal(select({mode: "contour", privateRepo: false}), "");
     assert.equal(select({mode: "invalid"}), "");
   }
 });
 
-function inlineRoute(file, jobLine) {
-  const line = read(file).split("\n").find((entry) => entry.includes(jobLine));
-  assert.ok(line, `missing runs-on in ${file}`);
-  const expression = line.split("runs-on:")[1].trim().slice(3, -2)
-    .replaceAll("github.event.pull_request.labels.*.name", "github.event.pull_request.labels")
-    .replaceAll("inputs.hosted-runner", "inputs['hosted-runner']");
-  const evaluate = new Function("github", "inputs", "contains", "fromJSON", "startsWith", "return (" + expression + ")");
-  return (options = {}) => {
-    const { runner = "nddev-linux-release", hosted = "ubuntu-24.04", provider = "ours" } = options;
-    return evaluate(githubContext({ ...options, provider }),
-      { runner, "hosted-runner": hosted }, (values, value) => values.includes(value), JSON.parse, startsWith);
-  };
-}
-
-test("release and promotion workflows route private runs to nddev-linux-release", () => {
+test("release and promotion workflows route private runs to managed-release", () => {
   for (const file of ["release.yml", "promote.yml", "merge-on-green.yml", "image-tag.yml"]) {
-    const select = inlineRoute(file, "runs-on:");
-    assert.equal(select({ privateRepo: false, runner: "nddev-linux-standart" }), "ubuntu-24.04");
-    for (const runner of ["nddev-linux-release", "nddev-linux-light", "nddev-linux-small", "nddev-linux-standart", "nddev-macos"])
-      assert.equal(select({ runner }), "nddev-linux-release", `${file} ${runner}`);
-    assert.equal(select({ runner: "nddev-linux-arm64" }), "nddev-linux-arm64", file);
+    const select = route(file, { "release.yml": "release", "promote.yml": "promote", "merge-on-green.yml": "merge", "image-tag.yml": "tag" }[file]);
+    assert.equal(select({ privateRepo: false, runner: "managed-linux" }), "ubuntu-24.04");
+    for (const runner of ["managed-release", "managed-light", "managed-small", "managed-linux", "managed-mac"])
+      assert.equal(select({ runner }), "managed-release", `${file} ${runner}`);
+    assert.equal(select({ runner: "managed-arm64", release: "managed-arm64" }), "managed-arm64", file);
   }
 });
 
 test("public promotion accepts a standard hosted Linux image", () => {
-  const select = inlineRoute("promote.yml", "runs-on:");
+  const select = route("promote.yml", "promote");
   assert.equal(select({ privateRepo: false, hosted: "ubuntu-26.04" }), "ubuntu-26.04");
-  assert.equal(select({ privateRepo: false, hosted: "nddev-linux-light", runner: "nddev-linux-light" }), "ubuntu-24.04");
-  assert.equal(select({ hosted: "ubuntu-26.04", runner: "nddev-linux-light" }), "nddev-linux-release");
+  assert.equal(select({ privateRepo: false, hosted: "managed-light", runner: "managed-light" }), "ubuntu-24.04");
+  assert.equal(select({ hosted: "ubuntu-26.04", runner: "managed-light" }), "managed-release");
 });
 
 const maintenanceRouteJobs = {
@@ -196,6 +196,7 @@ const maintenanceRouteJobs = {
   "nextest-shards.yml": ["archive", "shard"],
   "recipe.yml": ["recipe"],
   "source-version.yml": ["ready"],
+  "security.yml": ["security"],
 };
 
 test("every workflow job using maintenance lanes is covered by runner-label tests", () => {
@@ -220,16 +221,16 @@ test("bot-only private PR jobs use the maintenance lane except on release/* bran
   const nextestArchive = route("nextest-shards.yml", "archive");
   const nextestShard = route("nextest-shards.yml", "shard");
   const registry = route("check.yml", "registry");
-  const image = inlineRoute("image.yml", "runs-on:");
-  const sourceVersion = inlineRoute("source-version.yml", "runs-on:");
+  const image = route("image.yml", "image");
+  const sourceVersion = route("source-version.yml", "ready");
   const bot = { actor: "renovate[bot]", author: "Bot", sender: "Bot", profile: "linux-x64" };
   const maintenanceBranches = ["", "renovate/example", "dependabot/cargo/example", "renovate/release/example"];
   const releaseBranches = ["release/source-version/v1.0.0", "release/pin-example", "Release/v1.0.0"];
   const workRoutes = [check, recipe, nextestArchive, nextestShard, image, sourceVersion];
-  const lightRoutes = [plan, join, mergeStops];
+  const lightRoutes = [plan, join, mergeStops, route("security.yml", "security")];
 
-  for (const runner of ["nddev-linux-light", "nddev-linux-small", "nddev-linux-standart", "nddev-linux-bounded"]) {
-    const expectedLight = runner === "nddev-linux-bounded" ? "nddev-linux-bounded" : "nddev-linux-light";
+  for (const runner of ["managed-light", "managed-small", "managed-linux", "managed-bounded"]) {
+    const expectedLight = runner === "managed-bounded" ? "managed-bounded" : "managed-light";
     for (const select of workRoutes) {
       for (const headRef of maintenanceBranches)
         assert.equal(select({ ...bot, runner, headRef }), runner + "-maintenance", `${runner} ${headRef}`);
@@ -248,13 +249,13 @@ test("bot-only private PR jobs use the maintenance lane except on release/* bran
     assert.equal(sourceVersion({ ...bot, runner, headRef: "release/source-version/v1.0.0", labels: ["runner:github"] }), "ubuntu-24.04");
     for (const light of lightRoutes) {
       for (const headRef of maintenanceBranches)
-        assert.equal(light({ ...bot, runner, headRef }), expectedLight + "-maintenance", `${runner} ${headRef}`);
+        assert.equal(light({ ...bot, runner, light: expectedLight, headRef }), expectedLight + "-maintenance", `${runner} ${headRef}`);
       for (const headRef of releaseBranches)
-        assert.equal(light({ ...bot, runner, headRef }), expectedLight, `${runner} ${headRef}`);
-      assert.equal(light({ ...bot, runner, headRef: "renovate/example", triggeringActor: "developer" }), expectedLight);
+        assert.equal(light({ ...bot, runner, light: expectedLight, headRef }), expectedLight, `${runner} ${headRef}`);
+      assert.equal(light({ ...bot, runner, light: expectedLight, headRef: "renovate/example", triggeringActor: "developer" }), expectedLight);
     }
   }
-  for (const [runner, profile] of [["nddev-macos", "macos-arm64"], ["nddev-windows", "windows-x64"]]) {
+  for (const [runner, profile] of [["managed-mac", "macos-arm64"], ["managed-windows", "windows-x64"]]) {
     for (const select of [check, recipe, nextestArchive, nextestShard]) {
       for (const headRef of maintenanceBranches)
         assert.equal(select({ ...bot, runner, profile, headRef }), runner + "-maintenance");
@@ -264,12 +265,39 @@ test("bot-only private PR jobs use the maintenance lane except on release/* bran
     assert.equal(recipe({ ...bot, runner, profile, event: "push" }), runner);
   }
   for (const headRef of maintenanceBranches)
-    assert.equal(registry({ ...bot, headRef }), "nddev-linux-small-maintenance");
+    assert.equal(registry({ ...bot, headRef }), "managed-small-maintenance");
   for (const headRef of releaseBranches)
-    assert.equal(registry({ ...bot, headRef }), "nddev-linux-small");
-  assert.equal(registry({ ...bot, event: "push" }), "nddev-linux-small");
-  assert.equal(check({ ...bot, runner: "nddev-linux-arm64", headRef: "renovate/example" }), "nddev-linux-arm64");
-  assert.equal(check({ ...bot, runner: "nddev-linux-release", headRef: "release/pin-example" }), "nddev-linux-release");
-  assert.equal(check({ ...bot, group: "short", partRunners: { short: "nddev-linux-light" },
-    headRef: "release/source-version/v1.0.0" }), "nddev-linux-light");
+    assert.equal(registry({ ...bot, headRef }), "managed-small");
+  assert.equal(registry({ ...bot, event: "push" }), "managed-small");
+  assert.equal(check({ ...bot, runner: "managed-arm64", headRef: "renovate/example" }), "managed-arm64");
+  assert.equal(check({ ...bot, runner: "managed-release", headRef: "release/pin-example" }), "managed-release");
+  assert.equal(check({ ...bot, group: "short", partRunners: { short: "managed-light" },
+    headRef: "release/source-version/v1.0.0" }), "managed-light");
+});
+
+test("caller inputs override configured lanes and unset inputs use the configured labels", () => {
+  const check = route("check.yml", "check");
+  const light = route("check.yml", "plan");
+  const registry = route("check.yml", "registry");
+  const release = route("release.yml", "release");
+  const index = route("image-index.yml", "index");
+  const selectRegistry = route("select-registry-input.yml", "select");
+  const unset = { runner: "" };
+  assert.equal(check(unset), "managed-linux");
+  assert.equal(index(unset), "managed-linux");
+  assert.equal(light(unset), "managed-light");
+  assert.equal(light({ runner: "managed-work", vars: { NDDEV_CI_RUNNER_LIGHT: "" } }), "managed-work");
+  assert.equal(light({ light: "custom-light" }), "custom-light");
+  assert.equal(registry({ runner: "some-other-label" }), "managed-small");
+  assert.equal(registry({ registry: "custom-registry" }), "custom-registry");
+  assert.equal(selectRegistry({ registry: "custom-registry" }), "custom-registry");
+  assert.equal(selectRegistry({ privateRepo: false }), "ubuntu-24.04");
+  assert.equal(release(unset), "managed-release");
+  assert.equal(release({ release: "custom-release" }), "custom-release");
+  assert.equal(check({ ...unset, group: "check", partRunners: { check: "custom-part" } }), "custom-part");
+  const bot = { actor: "renovate[bot]", author: "Bot", sender: "Bot" };
+  assert.equal(check({ ...bot, runner: "managed-linux", maintenance: "[]" }), "managed-linux");
+  assert.equal(check({ ...bot, runner: "custom-work" }), "custom-work");
+  assert.equal(check({ ...bot, runner: "custom-work", maintenance: '["custom-work"]' }), "custom-work-maintenance");
+  assert.equal(check({ ...bot, runner: "managed-linux", vars: { NDDEV_CI_RUNNER_MAINTENANCE: "" } }), "managed-linux");
 });

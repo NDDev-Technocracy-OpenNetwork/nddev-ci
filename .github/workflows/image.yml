@@ -59,10 +59,14 @@ on:
         description: Reject AI-coding files, harness directories, binaries and generated signatures in the built image before pushing.
         type: boolean
         default: true
+      runner-maintenance:
+        description: JSON array of managed labels with a maintenance lane; empty uses the configured list.
+        type: string
+        default: ''
       runner:
         description: The label of our runners, used by private repositories.
         type: string
-        default: nddev-linux-standart
+        default: ''
       hosted-runner:
         description: >-
           The GitHub-hosted Linux runner of a public repository, which also decides the image's
@@ -126,7 +130,9 @@ jobs:
   image:
     name: image ${{ inputs.image }}
     # Public repositories build on GitHub's runners; an unknown hosted label fails below.
-    runs-on: ${{ !github.event.repository.private && (contains(fromJSON('["ubuntu-24.04","ubuntu-24.04-arm"]'), inputs.hosted-runner) && inputs.hosted-runner || 'ubuntu-24.04') || (github.event_name == 'pull_request' && github.event.sender.type == 'Bot' && github.event.pull_request.user.type == 'Bot' && github.actor == github.triggering_actor && !startsWith(github.head_ref, 'release/') && fromJSON('{"nddev-linux-bounded":"nddev-linux-bounded-maintenance","nddev-linux-light":"nddev-linux-light-maintenance","nddev-linux-small":"nddev-linux-small-maintenance","nddev-linux-standart":"nddev-linux-standart-maintenance"}')[(inputs.runner == 'nddev-macos' && 'nddev-linux-arm64' || inputs.runner)] || (inputs.runner == 'nddev-macos' && 'nddev-linux-arm64' || inputs.runner)) }}
+    # runner-profile:image
+    runs-on: >-
+      ${{ !github.event.repository.private && (contains(fromJSON('["ubuntu-24.04","ubuntu-24.04-arm"]'), inputs.hosted-runner) && inputs.hosted-runner || 'ubuntu-24.04') || github.event.repository.private && (github.event_name == 'pull_request' && github.event.sender.type == 'Bot' && github.event.pull_request.user.type == 'Bot' && github.actor == github.triggering_actor && !startsWith(github.head_ref, 'release/') && contains(fromJSON(inputs['runner-maintenance'] || vars.NDDEV_CI_RUNNER_MAINTENANCE || '[]'), (inputs.runner || vars.NDDEV_CI_RUNNER)) && format('{0}-maintenance', (inputs.runner || vars.NDDEV_CI_RUNNER)) || (inputs.runner || vars.NDDEV_CI_RUNNER)) }}
     concurrency:
       # Each runner and target of one image has its own group. Pull requests cancel superseded runs;
       # branch pushes run one at a time and replace any push already waiting.

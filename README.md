@@ -132,10 +132,10 @@ its own job, and joins them into one result named `full check`:
   the caller names `reports`, which the job running `verify` must leave. Callers
   that always run the whole recipe can set `whole-full-check: true`.
 - Every part uses the same inputs, setup, SDKs and caches. Private projects can set `part-runners`
-  to a JSON object such as `'{"check":"nddev-linux-light"}'` so architecture-independent lint and
+  to a JSON object such as `'{"check":"managed-light"}'` so architecture-independent lint and
   format parts use a lighter class while native build and test parts stay on `runner`. The part ID
   is its first recipe's name with punctuation other than `-` and `_` replaced by hyphens (`short`
-  for a pull request's short check). Unmapped parts use `runner`. The plan, join and GitHub-hosted
+  for a pull request's short check). Unmapped parts use `runner` or the configured work variable. The plan, join and GitHub-hosted
   selection keep their own routes. One run of each part runs on a branch at a time; a newer push's waiting part replaces an
   older waiting one.
 - In split mode, the deployment `artifact` is kept by the part whose recipes left it; the joined
@@ -365,39 +365,39 @@ sources.
 
 ## Runners and SDKs
 
-Public projects use the selected GitHub-hosted runner. Private projects use `runner`:
+Public projects use the selected GitHub-hosted runner. For private projects the caller names
+its managed runner labels through inputs or repository or organization configuration variables.
+The names are chosen by the runner administrator, not by this library.
 
-| Managed class | Project commands | Image builds | Planning, joins, merge stops, daily scans | Releases, promotions, image tags |
-| --- | --- | --- | --- | --- |
-| `nddev-linux-standart` | Linux x64 | Same class | `nddev-linux-light` | `nddev-linux-release` |
-| `nddev-linux-small` | Linux x64 | Same class | `nddev-linux-light` | `nddev-linux-release` |
-| `nddev-linux-light` | Linux x64 or ARM64 | Same class | Same class | `nddev-linux-release` |
-| `nddev-linux-release` | Linux x64 or ARM64 | Same class | Same class | Same class |
-| `nddev-linux-arm64` | Linux ARM64 | Same class | Same class | Same class |
-| `nddev-macos` | Native macOS ARM64 | `nddev-linux-arm64` | `nddev-linux-light` | `nddev-linux-release` |
+| Job lane | Input | Configuration variable |
+| --- | --- | --- |
+| Project commands, images, nextest and source version | `runner` | `NDDEV_CI_RUNNER` |
+| Planning, joins, merge stops and daily scans | `runner-light` | `NDDEV_CI_RUNNER_LIGHT` |
+| Protected registry selection and checks | `runner-registry` | `NDDEV_CI_RUNNER_REGISTRY` |
+| Releases, promotions, image tags and merge-on-green | `runner-release` | `NDDEV_CI_RUNNER_RELEASE` |
+| Classes that have a maintenance lane | `runner-maintenance` | `NDDEV_CI_RUNNER_MAINTENANCE` |
 
-Light, architecture-independent jobs run on any available Linux x64 or ARM64 runner and leave
-standard x64 slots to native builds and tests. Release and promotion workflows (`release.yml`,
-`promote.yml`, `image-tag.yml` and `merge-on-green.yml`) default to `nddev-linux-release` so the
-runner service can place them ahead of branch and pull request checks. The protected technology
-registry check stays on `nddev-linux-small` because its CLI asset is Linux x64.
+Check parts first use the label in `part-runners`, then `runner`, then the work variable.
+Light jobs use their input, then the light variable, then the explicit work input.
+Registry and release jobs use only their own input or variable. The registry lane needs Linux x64;
+light jobs need Linux. Image builds need a Linux runner of the desired architecture.
+The caller must configure each lane it uses before calling the workflow.
 
-Private pull requests authored and triggered by a bot route their managed check, recipe,
-nextest-shards, image, merge-stop, registry and source-version jobs to the matching `-maintenance`
-label (`nddev-linux-light-maintenance`, `nddev-linux-small-maintenance`,
-`nddev-linux-standart-maintenance`, `nddev-linux-bounded-maintenance`, `nddev-macos-maintenance`
-or `nddev-windows-maintenance`). The runner service registers those labels against the same
-hardware and class and places them only when no release or foreground job waits. A person's run or
-rerun, branch checks and bot-opened `release/*` pull requests use the ordinary managed label.
-Explicit hosted selections keep their existing route.
+For private pull requests authored and triggered by a bot, managed jobs that support maintenance
+append `-maintenance` to the selected label only if the label appears in the configured JSON
+array (for example `["managed-linux","managed-light"]`). An explicit `runner-maintenance` array
+overrides the variable; an empty configuration uses no maintenance labels.
+A person's run or rerun, branch checks and bot-opened `release/*` pull requests use ordinary
+labels. Hosted selections keep their existing route.
 
 Configure `runner-profile` for each private `check.yml` or `recipe.yml` call that supports
 profile-scoped GitHub-hosted runs. The caller listens for PR `labeled` events and declares the
 optional string `runner-profile` alongside its `runner` choice in `workflow_dispatch`. Adding
 `runner:github:<profile>` on a PR or dispatching with `runner=github` and
 `runner-profile=<profile>` moves only matching jobs to a GitHub-hosted runner. Other jobs
-continue to target their managed labels. Lightweight Linux jobs use the profile of their own
-runner class.
+continue to target their managed labels. Lightweight Linux jobs use `runner-light-profile` when set, otherwise `runner-profile`.
+Declare the light profile separately when it differs from the work platform. The inline registry
+check requires an explicit `linux-x64` work profile; otherwise it uses the registry lane.
 
 The supported profiles are Linux x64, Linux ARM64, macOS ARM64 and Windows x64. Each
 selects a standard GitHub-hosted image of the same platform.

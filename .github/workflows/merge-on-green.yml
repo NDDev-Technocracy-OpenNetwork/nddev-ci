@@ -26,17 +26,25 @@ on:
           Set to an empty string to read PROMOTION_KEY from repository secrets without a GitHub environment.
         type: string
         default: promotion
-      runner:
-        description: The label of our runners, used by private repositories.
+      # jscpd:ignore-start -- reusable workflows declare the same caller runner input contract
+      runner-release:
+        description: Managed release job label; empty uses the configured release lane.
         type: string
-        default: nddev-linux-release
+        default: ''
+      runner:
+        description: Legacy work label; release jobs use runner-release or the configured release lane.
+        type: string
+        default: ''
+      # jscpd:ignore-end
 
 permissions: {}
 
 jobs:
   merge:
     name: merge on green
-    runs-on: ${{ !github.event.repository.private && 'ubuntu-24.04' || ((inputs.runner == 'nddev-macos' || inputs.runner == 'nddev-linux-standart' || inputs.runner == 'nddev-linux-small' || inputs.runner == 'nddev-linux-light') && 'nddev-linux-release' || inputs.runner) }}
+    # runner-profile:merge
+    runs-on: >-
+      ${{ !github.event.repository.private && 'ubuntu-24.04' || (inputs['runner-release'] || vars.NDDEV_CI_RUNNER_RELEASE) }}
     environment: ${{ inputs.environment }}
     concurrency:
       group: nddev-ci-merge-${{ github.repository }}

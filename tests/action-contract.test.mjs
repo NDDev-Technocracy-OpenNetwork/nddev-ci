@@ -155,10 +155,10 @@ function evaluateJob(expression, github, needs = {plan: {result: "skipped", outp
     "registry-commit": options.registryCommit ?? "",
     "sparse-checkout": options.sparseCheckout ?? "",
     "runner-profile": options.runnerProfile ?? "",
-    runner: options.runner ?? "nddev-linux-standart",
+    runner: options.runner ?? "",
   };
   const context = {
-    github, needs, inputs, cancelled: () => false, fromJSON: JSON.parse,
+    github, needs, inputs, vars: { NDDEV_CI_RUNNER: "managed-linux", NDDEV_CI_RUNNER_LIGHT: "managed-light", NDDEV_CI_RUNNER_REGISTRY: "managed-small", NDDEV_CI_RUNNER_RELEASE: "managed-release", NDDEV_CI_RUNNER_MAINTENANCE: "[]" }, cancelled: () => false, fromJSON: JSON.parse,
     contains: (values, value) => Array.isArray(values) && values.includes(value),
     format: (template, arg) => template.replace("{0}", arg),
   };
@@ -227,7 +227,7 @@ test("full check runs in one job by default and splits only on split-full-check 
     assert.equal(evaluateJob(check.condition, github, needs, {whole: true, split: true}), true);
 
     // Opt-in split-full-check or non-empty part-runners activates plan -> matrix -> join.
-    for (const opts of [{split: true}, {partRunners: '{"check":"nddev-linux-light"}'}]) {
+    for (const opts of [{split: true}, {partRunners: '{"check":"managed-light"}'}]) {
       assert.equal(evaluateJob(plan.condition, github, needs, opts), true);
       assert.equal(evaluateJob(check.condition, github, needs, opts), false);
     }
@@ -237,7 +237,7 @@ test("full check runs in one job by default and splits only on split-full-check 
   assert.equal(evaluateJob(jobContract("check.yml", "merge-stops").condition, {event_name: "pull_request"}, needs, {inlineStops: true}), false);
   assert.equal(evaluateJob(jobContract("check.yml", "merge-stops").condition, {event_name: "pull_request"}, needs, {inlineStops: false}), true);
   assert.equal(evaluateJob(jobContract("check.yml", "merge-stops").condition, {event_name: "pull_request"}, needs, {inlineStops: true, retainSeparateStops: true}), true);
-  for (const fallback of [{sparseCheckout: ".github"}, {runner: "nddev-macos"}, {runner: "nddev-windows"}, {runnerProfile: "macos-arm64"}, {runnerProfile: "windows-x64"}]) {
+  for (const fallback of [{sparseCheckout: ".github"}, {runnerProfile: "macos-arm64"}, {runnerProfile: "windows-x64"}]) {
     assert.equal(evaluateJob(jobContract("check.yml", "merge-stops").condition, {event_name: "pull_request"}, needs, fallback), true);
   }
 
@@ -266,18 +266,18 @@ test("registry-project folds into check on private single-job Linux x64 managed 
     event_name: "push", repository: "o/r", ref: "refs/heads/dev",
     event: {repository: {private: true}},
   };
-  const base = {registryCommit: "a".repeat(40), runner: "nddev-linux-standart", runnerProfile: "linux-x64"};
+  const base = {registryCommit: "a".repeat(40), runner: "managed-linux", runnerProfile: "linux-x64"};
   // Folded into check (separate registry-project job skipped):
   assert.equal(evaluateJob(reg.condition, pr, {}, base), false);
   assert.equal(evaluateJob(reg.condition, devPush, {}, base), false);
-  assert.equal(evaluateJob(reg.condition, pr, {}, {...base, runnerProfile: "", runner: "nddev-linux-small"}), false);
+  assert.equal(evaluateJob(reg.condition, pr, {}, {...base, runnerProfile: "", runner: "managed-small"}), true);
   // Stays a separate managed Linux x64 job when check is not guaranteed managed Linux x64 full checkout:
-  assert.equal(evaluateJob(reg.condition, pr, {}, {...base, runner: "nddev-macos", runnerProfile: "macos-arm64"}), true);
-  assert.equal(evaluateJob(reg.condition, pr, {}, {...base, runner: "nddev-linux-arm64", runnerProfile: "linux-arm64"}), true);
-  assert.equal(evaluateJob(reg.condition, pr, {}, {...base, runner: "nddev-linux-light", runnerProfile: ""}), true);
+  assert.equal(evaluateJob(reg.condition, pr, {}, {...base, runner: "managed-mac", runnerProfile: "macos-arm64"}), true);
+  assert.equal(evaluateJob(reg.condition, pr, {}, {...base, runner: "managed-arm64", runnerProfile: "linux-arm64"}), true);
+  assert.equal(evaluateJob(reg.condition, pr, {}, {...base, runner: "managed-light", runnerProfile: ""}), true);
   assert.equal(evaluateJob(reg.condition, pr, {}, {...base, sparseCheckout: "docs/"}), true);
   assert.equal(evaluateJob(reg.condition, devPush, {}, {...base, split: true}), true);
-  assert.equal(evaluateJob(reg.condition, pr, {}, {...base, partRunners: '{"short":"nddev-linux-light"}'}), true);
+  assert.equal(evaluateJob(reg.condition, pr, {}, {...base, partRunners: '{"short":"managed-light"}'}), true);
   const hostedPr = {
     ...pr,
     event: {...pr.event, pull_request: {...pr.event.pull_request, labels: [{name: "runner:github"}]}},
@@ -293,7 +293,7 @@ test("registry-project folds into check on private single-job Linux x64 managed 
 test("workflow concurrency cancels superseded pull requests, queues branch pushes and honors retain-runs", () => {
   function evaluate(value, github, extra = {}) {
     const inputs = {
-      retain: false, runner: "nddev-linux-standart", hosted: "ubuntu-24.04", profile: "linux-x64",
+      retain: false, runner: "managed-linux", hosted: "ubuntu-24.04", profile: "linux-x64",
       workdir: ".", justfile: "justfile", recipe: "verify", arguments: "[]",
       image: "app", target: "", lock: "lock.json", context: "contour/source", ...extra,
     };
@@ -369,7 +369,7 @@ test("workflow concurrency cancels superseded pull requests, queues branch pushe
 
   // Sibling recipe calls differing by recipe, working directory, runner or hosted runner stay distinct.
   const [, recipeGroup] = workflowConcurrency(".github/workflows/recipe.yml");
-  for (const variant of [{ recipe: "other" }, { workdir: "sub" }, { justfile: "other.just" }, { runner: "nddev-macos" }, { hosted: "ubuntu-26.04-arm" }]) {
+  for (const variant of [{ recipe: "other" }, { workdir: "sub" }, { justfile: "other.just" }, { runner: "managed-mac" }, { hosted: "ubuntu-26.04-arm" }]) {
     assert.notEqual(evaluate(recipeGroup, prFirst), evaluate(recipeGroup, prFirst, variant));
   }
 
