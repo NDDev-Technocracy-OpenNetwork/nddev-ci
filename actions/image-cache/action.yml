@@ -1,0 +1,39 @@
+name: Hosted BuildKit image cache
+description: >-
+  Adds the GitHub Actions cache to a project's in-job container build on GitHub-hosted runners.
+  Managed runners keep their own central cache, so this action is a no-op there.
+inputs:
+  scope:
+    description: Cache scope inside the repository; empty uses the workflow and job.
+    default: ''
+  enabled:
+    description: "'false' disables the cache; empty follows the runner environment."
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Add the hosted image cache
+      if: runner.environment == 'github-hosted' && inputs.enabled != 'false'
+      shell: bash
+      env:
+        SCOPE: ${{ inputs.scope }}
+        ENABLED: ${{ inputs.enabled }}
+        EVENT: ${{ github.event_name }}
+        WORKFLOW: ${{ github.workflow }}
+        JOB: ${{ github.job }}
+      # Append only the cache settings derived from the validated scope to the prepared flags.
+      run: | # zizmor: ignore[github-env]
+        set -euo pipefail
+        [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || exit 0
+        [ "${ENABLED:-}" != false ] || exit 0
+        scope="${SCOPE:-${WORKFLOW}-${JOB}}"
+        scope="${scope,,}"
+        [[ "$scope" =~ ^[a-z0-9][a-z0-9._-]{0,62}$ ]] || { echo "::error::image-cache scope must be 1-63 lowercase letters, digits, dots, underscores or hyphens"; exit 1; }
+        scope="recipe-$scope"
+        flags="${NDDEV_CI_IMAGE_BUILD_FLAGS:-}"
+        case " $flags " in *"scope=$scope "* | *"scope=$scope,"*) exit 0 ;; esac
+        add="--cache-from type=gha,scope=$scope"
+        if [ "$EVENT" != pull_request ]; then
+          add="$add --cache-to type=gha,mode=max,compression=zstd,compression-level=3,ignore-error=true,scope=$scope"
+        fi
+        echo "NDDEV_CI_IMAGE_BUILD_FLAGS=${flags:+$flags }$add" >> "$GITHUB_ENV"

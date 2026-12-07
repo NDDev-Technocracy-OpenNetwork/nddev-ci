@@ -11,6 +11,9 @@ inputs:
   working-directory:
     description: The project folder whose lock files key the caches.
     default: '.'
+  prefix-key:
+    description: Optional prefix that separates the package-store cache; empty keeps the existing key.
+    default: ''
 runs:
   using: composite
   steps:
@@ -21,10 +24,18 @@ runs:
         PROJECT: ${{ inputs.working-directory }}
         RUNNER_KIND: ${{ runner.environment }}
         MANAGED: ${{ inputs.managed }}
+        PREFIX: ${{ inputs.prefix-key }}
         EVENT: ${{ github.event_name }}
         REF: ${{ github.ref }}
       run: |
         set -euo pipefail
+        if [ -n "$PREFIX" ]; then
+          [[ "$PREFIX" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { echo "::error::prefix-key must be 1-64 letters, digits, dots, underscores or hyphens"; exit 1; }
+          pfx="$PREFIX-"
+        else
+          pfx=""
+        fi
+        echo "pfx=$pfx" >> "$GITHUB_OUTPUT"
         case "$RUNNER_KIND:$MANAGED" in
           github-hosted: | github-hosted:false | self-hosted:false) ;;
           *) echo "::error::hosted caches serve explicit external bootstrap profiles only"; exit 1 ;;
@@ -72,12 +83,14 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.select.outputs.stores }}
-        key: nddev-packages-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(format('{0}/bun.lock', inputs.working-directory), format('{0}/bun.lockb', inputs.working-directory), format('{0}/package-lock.json', inputs.working-directory), format('{0}/pnpm-lock.yaml', inputs.working-directory), format('{0}/uv.lock', inputs.working-directory)) }}
-        restore-keys: nddev-packages-v1-${{ runner.os }}-${{ runner.arch }}-
+        key: nddev-packages-v1-${{ steps.select.outputs.pfx }}${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(format('{0}/bun.lock', inputs.working-directory), format('{0}/bun.lockb', inputs.working-directory), format('{0}/package-lock.json', inputs.working-directory), format('{0}/pnpm-lock.yaml', inputs.working-directory), format('{0}/uv.lock', inputs.working-directory)) }}
+        restore-keys: nddev-packages-v1-${{ steps.select.outputs.pfx }}${{ runner.os }}-${{ runner.arch }}-
     - name: Package stores, read only
       if: steps.select.outputs.stores != '' && steps.select.outputs.write != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # jscpd:ignore-start -- save and restore must address the same cache
       with:
         path: ${{ steps.select.outputs.stores }}
-        key: nddev-packages-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(format('{0}/bun.lock', inputs.working-directory), format('{0}/bun.lockb', inputs.working-directory), format('{0}/package-lock.json', inputs.working-directory), format('{0}/pnpm-lock.yaml', inputs.working-directory), format('{0}/uv.lock', inputs.working-directory)) }}
-        restore-keys: nddev-packages-v1-${{ runner.os }}-${{ runner.arch }}-
+        key: nddev-packages-v1-${{ steps.select.outputs.pfx }}${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(format('{0}/bun.lock', inputs.working-directory), format('{0}/bun.lockb', inputs.working-directory), format('{0}/package-lock.json', inputs.working-directory), format('{0}/pnpm-lock.yaml', inputs.working-directory), format('{0}/uv.lock', inputs.working-directory)) }}
+        restore-keys: nddev-packages-v1-${{ steps.select.outputs.pfx }}${{ runner.os }}-${{ runner.arch }}-
+      # jscpd:ignore-end
