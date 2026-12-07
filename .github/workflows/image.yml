@@ -70,9 +70,10 @@ on:
       hosted-runner:
         description: >-
           The GitHub-hosted Linux runner of a public repository, which also decides the image's
-          native platform: ubuntu-24.04 (linux/amd64) or ubuntu-24.04-arm (linux/arm64).
+          native platform: ubuntu-26.04 (linux/amd64) or ubuntu-26.04-arm (linux/arm64).
+          The ubuntu-24.04 and ubuntu-24.04-arm labels also work.
         type: string
-        default: ubuntu-24.04
+        default: ubuntu-26.04
       arch-tag:
         description: Push sha-<commit>-<arch> and leave the full index to image-index.yml.
         type: boolean
@@ -132,7 +133,7 @@ jobs:
     # Public repositories build on GitHub's runners; an unknown hosted label fails below.
     # runner-profile:image
     runs-on: >-
-      ${{ !github.event.repository.private && (contains(fromJSON('["ubuntu-24.04","ubuntu-24.04-arm"]'), inputs.hosted-runner) && inputs.hosted-runner || 'ubuntu-24.04') || github.event.repository.private && (github.event_name == 'pull_request' && github.event.sender.type == 'Bot' && github.event.pull_request.user.type == 'Bot' && github.actor == github.triggering_actor && !startsWith(github.head_ref, 'release/') && contains(fromJSON(inputs['runner-maintenance'] || vars.NDDEV_CI_RUNNER_MAINTENANCE || '[]'), (inputs.runner || vars.NDDEV_CI_RUNNER)) && format('{0}-maintenance', (inputs.runner || vars.NDDEV_CI_RUNNER)) || (inputs.runner || vars.NDDEV_CI_RUNNER)) }}
+      ${{ !github.event.repository.private && (contains(fromJSON('["ubuntu-24.04","ubuntu-24.04-arm","ubuntu-26.04","ubuntu-26.04-arm"]'), inputs.hosted-runner) && inputs.hosted-runner || 'ubuntu-26.04') || github.event.repository.private && (github.event_name == 'pull_request' && github.event.sender.type == 'Bot' && github.event.pull_request.user.type == 'Bot' && github.actor == github.triggering_actor && !startsWith(github.head_ref, 'release/') && contains(fromJSON(inputs['runner-maintenance'] || vars.NDDEV_CI_RUNNER_MAINTENANCE || '[]'), (inputs.runner || vars.NDDEV_CI_RUNNER)) && format('{0}-maintenance', (inputs.runner || vars.NDDEV_CI_RUNNER)) || (inputs.runner || vars.NDDEV_CI_RUNNER)) }}
     concurrency:
       # Each runner and target of one image has its own group. Pull requests cancel superseded runs;
       # branch pushes run one at a time and replace any push already waiting.
@@ -164,7 +165,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$PRIVATE" != true ]; then
-            case "$HOSTED_RUNNER" in ubuntu-24.04 | ubuntu-24.04-arm) ;; *) echo "::error::hosted-runner must be ubuntu-24.04 or ubuntu-24.04-arm"; exit 1 ;; esac
+            case "$HOSTED_RUNNER" in ubuntu-24.04 | ubuntu-24.04-arm | ubuntu-26.04 | ubuntu-26.04-arm) ;; *) echo "::error::hosted-runner must be ubuntu-24.04, ubuntu-24.04-arm, ubuntu-26.04 or ubuntu-26.04-arm"; exit 1 ;; esac
           fi
           [[ "$IMAGE" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]] || { echo "::error::image must be a plain lowercase image name"; exit 1; }
           for path in "$CONTEXT" "$DOCKERFILE"; do

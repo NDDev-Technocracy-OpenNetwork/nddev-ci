@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   gradle:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 12
     env:
       GRADLE_VERSION: "9.9.2"

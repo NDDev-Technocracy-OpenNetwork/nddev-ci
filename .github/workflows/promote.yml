@@ -62,7 +62,7 @@ on:
       hosted-runner:
         description: Standard GitHub-hosted Linux image for a public repository.
         type: string
-        default: ubuntu-24.04
+        default: ubuntu-26.04
     outputs:
       state:
         description: ready, current, unchecked or unversioned (the source still declares the newest released version).
@@ -80,7 +80,7 @@ jobs:
     # Public repositories promote on GitHub's runners, private ones on ours.
     # runner-profile:promote
     runs-on: >-
-      ${{ !github.event.repository.private && (contains(fromJSON('["ubuntu-24.04","ubuntu-24.04-arm","ubuntu-26.04","ubuntu-26.04-arm"]'), inputs.hosted-runner) && inputs.hosted-runner || 'ubuntu-24.04') || github.event.repository.private && (inputs['runner-release'] || vars.NDDEV_CI_RUNNER_RELEASE) }}
+      ${{ !github.event.repository.private && (contains(fromJSON('["ubuntu-24.04","ubuntu-24.04-arm","ubuntu-26.04","ubuntu-26.04-arm"]'), inputs.hosted-runner) && inputs.hosted-runner || 'ubuntu-26.04') || github.event.repository.private && (inputs['runner-release'] || vars.NDDEV_CI_RUNNER_RELEASE) }}
     environment: ${{ inputs.environment }}
     concurrency:
       group: nddev-ci-promote-${{ github.repository }}

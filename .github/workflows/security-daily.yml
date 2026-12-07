@@ -10,7 +10,7 @@ on:
         description: The GitHub-hosted Linux runner of this run.
         type: choice
         options: [ubuntu-24.04, ubuntu-24.04-arm, ubuntu-26.04, ubuntu-26.04-arm]
-        default: ubuntu-24.04
+        default: ubuntu-26.04
 
 permissions: {}
 
@@ -23,4 +23,4 @@ jobs:
     # Exercises a caller-owned policy including an SPDX exception.
     with:
       license-policy: tests/fixtures/license-policy/deny.toml
-      hosted-runner: ${{ inputs.hosted-runner || 'ubuntu-24.04' }}
+      hosted-runner: ${{ inputs.hosted-runner || 'ubuntu-26.04' }}

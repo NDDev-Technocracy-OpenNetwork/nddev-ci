@@ -44,6 +44,8 @@ lines = [{ version = "1.29.0", role = "latest" }]
 [technologies."actions/runner-images"]
 kind = "image"
 lines = [
+  { version = "ubuntu-26.04", role = "latest" },
+  { version = "ubuntu-26.04-arm", role = "latest" },
   { version = "ubuntu-24.04", role = "compat" },
   { version = "ubuntu-24.04-arm", role = "compat" },
   { version = "macos-26", role = "compat" },
@@ -137,7 +139,9 @@ test("image kind resolves and checks OCI references, hosted runner images and Do
     assert.throws(() => checkImageReference(snapshot, "gcr.io/distroless/static-debian12:nonroot"), /outside the snapshot/);
     assert.throws(() => checkImageReference(snapshot, "unregistered/app:1.0.0"), /does not declare/);
 
-    assert.equal(checkHostedRunnerImage(snapshot, "ubuntu-24.04").label, "ubuntu-24.04");
+    for (const label of ["ubuntu-26.04", "ubuntu-26.04-arm", "ubuntu-24.04", "ubuntu-24.04-arm"]) {
+      assert.equal(checkHostedRunnerImage(snapshot, label).label, label);
+    }
     assert.throws(() => checkHostedRunnerImage(snapshot, "ubuntu-20.04"), /outside the snapshot/);
 
     const goodDockerfile = [

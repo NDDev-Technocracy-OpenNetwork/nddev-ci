@@ -197,7 +197,7 @@ test("job initializers preserve a runner's measured queue file and create an emp
       assert.ok(script, step);
       const env = {
         ...process.env, RUNNER_TEMP: root, QUEUE_FILE: queue, DIAGNOSTICS: "", REPORTS: "",
-        PRIVATE: "false", HOSTED_RUNNER: "ubuntu-24.04", IMAGE: "fixture", OWNER: "owner",
+        PRIVATE: "false", HOSTED_RUNNER: "ubuntu-26.04", IMAGE: "fixture", OWNER: "owner",
         ARCH_TAG: "false", GITHUB_SHA: "a".repeat(40),
         CONTEXT: ".", DOCKERFILE: "Dockerfile", RUNNER_OS: "Linux", GITHUB_OUTPUT: path.join(root, "output"),
       };

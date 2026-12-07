@@ -48,7 +48,8 @@ version inputs are still available for projects that need to select a particular
 
 Use [image.yml](.github/workflows/image.yml) once per native Linux platform with the same
 `image` name, `push: true` and `arch-tag: true`. On hosted runners, select
-`ubuntu-24.04` for amd64 and `ubuntu-24.04-arm` for arm64 with `hosted-runner`.
+`ubuntu-26.04` for amd64 and `ubuntu-26.04-arm` for arm64 with `hosted-runner`.
+The Ubuntu 24.04 labels (`ubuntu-24.04` and `ubuntu-24.04-arm`) remain accepted.
 Each build on a non-PR event pushes `sha-<commit>-<arch>` and returns the digest of
 its OCI index, which includes provenance and SBOM attestations.
 
@@ -63,7 +64,7 @@ All three caller jobs need `contents: read` and `packages: write` permissions.
 | `image` | Required image name below `ghcr.io/<owner>/`, matching both builds |
 | `amd64-digest`, `arm64-digest` | Required, distinct `sha256:<digest>` values from the native builds of the same commit |
 | `tag` | Optional index tag; defaults to `sha-<commit>` |
-| `runner` | Managed runner label for private repositories; defaults to `vars.NDDEV_CI_RUNNER`. Public repositories use `ubuntu-24.04` |
+| `runner` | Managed runner label for private repositories; defaults to `vars.NDDEV_CI_RUNNER`. Public repositories use `ubuntu-26.04` |
 | `registry-commit` | Optional exact protected registry commit, with the corresponding snapshot secrets |
 | `buildx-version` | Optional exact hosted Buildx version; otherwise resolved from the selected registry or hosted manifest |
 
@@ -450,10 +451,10 @@ GitHub created the eligible fallback before cancelling the same commit's push. O
 their push runs.
 
 The unqualified PR label `runner:github` and a manual `runner: github` without a profile move the
-whole check and its portable jobs. For a call without a profile, the manual selection keeps its
-legacy hosted label. Public calls always use GitHub-hosted runners. A public recipe can use
+whole check and its portable jobs. For a call without a profile, the manual selection uses the
+default hosted Linux label. Public calls always use GitHub-hosted runners. A public recipe can use
 `runner-profile` to select a standard image or set `hosted-runner` explicitly.
-Public promotion uses `ubuntu-24.04` by default. Set `hosted-runner` on `promote.yml` to select
+Public promotion uses `ubuntu-26.04` by default. Set `hosted-runner` on `promote.yml` to select
 another standard Ubuntu 24.04 or 26.04 image.
 
 [hosted-sdk](actions/hosted-sdk/action.yml) prepares only selected exact Node, Python,

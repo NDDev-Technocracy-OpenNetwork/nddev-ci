@@ -89,7 +89,7 @@ jobs:
     # Public repositories release on GitHub's runners, private ones on ours.
     # runner-profile:release
     runs-on: >-
-      ${{ !github.event.repository.private && 'ubuntu-24.04' || (inputs['runner-release'] || vars.NDDEV_CI_RUNNER_RELEASE) }}
+      ${{ !github.event.repository.private && 'ubuntu-26.04' || (inputs['runner-release'] || vars.NDDEV_CI_RUNNER_RELEASE) }}
     concurrency:
       group: nddev-ci-release-${{ github.workflow }}
       cancel-in-progress: false

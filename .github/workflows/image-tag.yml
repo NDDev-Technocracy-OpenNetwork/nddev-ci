@@ -73,7 +73,7 @@ jobs:
     # A light, architecture-independent job: on managed runners it takes whichever Linux runner has room.
     # runner-profile:tag
     runs-on: >-
-      ${{ !github.event.repository.private && 'ubuntu-24.04' || (inputs['runner-release'] || vars.NDDEV_CI_RUNNER_RELEASE) }}
+      ${{ !github.event.repository.private && 'ubuntu-26.04' || (inputs['runner-release'] || vars.NDDEV_CI_RUNNER_RELEASE) }}
     timeout-minutes: 15
     environment: ${{ inputs.registry-commit != '' && format('registry-input-{0}', inputs.registry-commit) || '' }}
     permissions:
