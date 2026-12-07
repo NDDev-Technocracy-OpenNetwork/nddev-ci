@@ -1,0 +1,124 @@
+name: Sentry release and symbols
+description: Create a release, associate commits, upload symbols and optionally record a deployment.
+inputs:
+  enabled:
+    description: 'Enable the action.'
+    default: 'true'
+  org:
+    description: 'Sentry organization slug.'
+    default: ''
+  project:
+    description: 'Sentry project slug.'
+    default: ''
+  auth-token:
+    description: 'Sentry organization auth token from a secret.'
+    default: ''
+  url:
+    description: 'Optional self-hosted Sentry base URL.'
+    default: ''
+  release:
+    description: 'Exact release identity reported by the SDK.'
+    default: ''
+  dist:
+    description: 'Optional distribution for sourcemap uploads.'
+    default: ''
+  environment:
+    description: 'Sentry deployment environment.'
+    default: ''
+  commit-mode:
+    description: 'Commit association mode (commit, auto, local or none).'
+    default: 'auto'
+  commit-repository:
+    description: 'Repository name registered in Sentry.'
+    default: ${{ github.repository }}
+  commit-sha:
+    description: 'Commit to associate with the release.'
+    default: ${{ github.sha }}
+  working-directory:
+    description: 'CLI working directory; relative paths resolve from the workspace root.'
+    default: ''
+  initial-depth:
+    description: 'Optional initial commit depth in local mode.'
+    default: ''
+  debug-files:
+    description: 'Newline-separated native debug file or directory paths.'
+    default: ''
+  include-sources:
+    description: 'Include referenced source files in debug uploads.'
+    default: 'true'
+  sourcemaps:
+    description: 'Newline-separated built directories for sourcemap injection and upload.'
+    default: ''
+  sourcemaps-url-prefix:
+    description: 'Optional sourcemap URL prefix.'
+    default: ''
+  sourcemaps-dist:
+    description: 'Sourcemap distribution; defaults to dist.'
+    default: ''
+  sourcemaps-no-rewrite:
+    description: 'Upload pre-injected sourcemaps without injection or rewriting.'
+    default: 'false'
+  proguard:
+    description: 'Newline-separated Proguard mapping files.'
+    default: ''
+  dart-symbol-maps:
+    description: 'Newline-separated MAPPING=DEBUG_FILE pairs.'
+    default: ''
+  create-release:
+    description: 'Create the release before other operations.'
+    default: 'true'
+  finalize:
+    description: 'Finalize the release after artifact uploads.'
+    default: 'true'
+  deploy:
+    description: 'Record a deployment; requires environment.'
+    default: 'false'
+  deploy-name:
+    description: 'Optional deployment name.'
+    default: ''
+  deploy-url:
+    description: 'Optional deployment URL.'
+    default: ''
+  wait-for:
+    description: 'Seconds to wait for debug file processing.'
+    default: '600'
+  required:
+    description: 'Fail on errors rather than warn.'
+    default: 'true'
+  managed:
+    description: 'Use the managed tool cache; empty follows runner.environment.'
+    default: ''
+  tool-pins:
+    description: >-
+      JSON map of exact sentry-cli version and per-arch SHA-256 pins.
+      Required on managed and hosted runners when neither the registry snapshot
+      nor the hosted manifest declares sentry-cli.
+    default: ''
+outputs:
+  skipped:
+    description: 'Whether the action was disabled or lacked identity.'
+  release:
+    description: 'Release identity used.'
+  created:
+    description: 'Whether a new release was created.'
+  commits:
+    description: 'Whether commits were associated.'
+  debug-files:
+    description: 'Whether native debug file upload succeeded.'
+  sourcemaps:
+    description: 'Whether sourcemap upload and any requested injection succeeded.'
+  proguard:
+    description: 'Whether Proguard mapping upload succeeded.'
+  proguard-uuids-path:
+    description: 'Generated Proguard UUID properties path, empty unless upload succeeds.'
+  dart-symbol-maps-uploaded:
+    description: 'Whether all requested Dart symbol maps were uploaded.'
+  finalized:
+    description: 'Whether the release was finalized.'
+  deployed:
+    description: 'Whether a deployment was recorded.'
+  version:
+    description: 'Verified CLI version.'
+runs:
+  using: node24
+  main: run.mjs
