@@ -1,11 +1,12 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { runInNewContext } from "node:vm";
 import path from "node:path";
 import { cachePlan as planCache, imageKey, installOsvScanner, javaVersion, main as run, managedPython, managedTools, selections as select, supported, verify as verifySdk } from "../actions/hosted-sdk/run.mjs";
-import { fetchSdkResource } from "../actions/hosted-sdk/archive.mjs";
+import { downloadArchive, fetchSdkResource } from "../actions/hosted-sdk/archive.mjs";
 import { selectRelease } from "../actions/hosted-sdk/flutter.mjs";
 import { dartArchive, dartDigest } from "../actions/hosted-sdk/dart.mjs";
 import { parseAndroidPackage, parseAndroidSdkSpec, writeAndroidLicenses } from "../actions/hosted-sdk/android.mjs";
@@ -443,6 +444,49 @@ test("SDK source requests retry known transient connection failures and report p
   fetch.mock.mockImplementation(async () => { throw failure("CERT_HAS_EXPIRED"); });
   await assert.rejects(fetchSdkResource(url, "Flutter release manifest", 60000), /Flutter release manifest request failed \(CERT_HAS_EXPIRED\)/);
   assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("SDK archive HTTP failures are not retried", async (t) => {
+  const url = "https://example.test/sdk.zip";
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 404 }));
+  for (const status of [404, 503]) {
+    fetch.mock.resetCalls();
+    fetch.mock.mockImplementation(async () => new Response(null, { status }));
+    const destination = path.join(directory, `sdk-http-${status}`);
+    await assert.rejects(downloadArchive(url, destination, "0".repeat(64), "Flutter"), new RegExp(`HTTP ${status}`));
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.equal(existsSync(destination), false);
+  }
+});
+
+test("SDK archives with invalid size or digest are not retried", async (t) => {
+  const url = "https://example.test/sdk.zip";
+  const bytes = Buffer.from("sdk archive");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response(bytes));
+  for (const [name, digest, size, reason] of [
+    ["wrong-digest", "0".repeat(64), bytes.length, /differs from its published digest/],
+    ["short-body", sha256, bytes.length + 1, /differs from its published size/],
+    ["long-body", sha256, bytes.length - 1, /exceeds its published size/],
+  ]) {
+    fetch.mock.resetCalls();
+    const destination = path.join(directory, `sdk-${name}`);
+    await assert.rejects(downloadArchive(url, destination, digest, "Flutter", { size }), reason);
+    assert.equal(fetch.mock.callCount(), 1, name);
+  }
+});
+
+test("SDK requests stop after three transient connection failures", async (t) => {
+  const url = "https://example.test/sdk.json";
+  const fetch = t.mock.method(globalThis, "fetch", async () => {
+    throw new TypeError("fetch failed", { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } });
+  });
+  await assert.rejects(fetchSdkResource(url, "Flutter release manifest", 60000), /Flutter release manifest request failed \(UND_ERR_CONNECT_TIMEOUT\)/);
+  assert.equal(fetch.mock.callCount(), 3);
+  for (const call of fetch.mock.calls) {
+    assert.equal(call.arguments[0], url);
+    assert.equal(call.arguments[1].redirect, "error");
+  }
 });
 
 test("the image key comes from ImageOS or from the system's own release", () => {
