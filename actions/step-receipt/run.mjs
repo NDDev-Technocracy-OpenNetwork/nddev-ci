@@ -136,7 +136,7 @@ export async function runPlan(environment = process.env, deps = {}) {
       environment,
       runner: workflowInputs.runner || environment.NDDEV_CI_WORK_RUNNER || "",
       runnerProfile: workflowInputs["runner-profile"] || "",
-      hostedRunner: workflowInputs["hosted-runner"] || "ubuntu-24.04",
+      hostedRunner: workflowInputs["hosted-runner"] || "ubuntu-26.04",
       partRunners,
       partGroup: part.group,
     });

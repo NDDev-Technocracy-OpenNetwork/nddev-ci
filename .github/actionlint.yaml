@@ -6,3 +6,10 @@ paths:
     ignore:
       - 'specifying action "\$/actions/[a-z0-9-]+" in invalid format because ref is missing'
       - 'reusable workflow call "\$/\.github/workflows/[a-z0-9-]+\.yml" at "uses" is not following the format'
+
+# actionlint 1.7.12 also predates the Ubuntu 26.04 hosted image labels.
+# Remove these exact labels once actionlint recognizes them natively.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
+    - ubuntu-26.04-arm

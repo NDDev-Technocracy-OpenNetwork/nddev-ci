@@ -83,6 +83,27 @@ function route(file, job) {
   };
 }
 
+test("Linux hosted defaults and explicit compatibility labels stay available", () => {
+  assert.equal(profileHostedLabels["linux-x64"], "ubuntu-26.04");
+  assert.equal(profileHostedLabels["linux-arm64"], "ubuntu-26.04-arm");
+  for (const [file, job] of [
+    ["check.yml", "plan"], ["check.yml", "check"], ["check.yml", "join"],
+    ["merge-stops.yml", "stops"], ["nextest-shards.yml", "archive"], ["nextest-shards.yml", "shard"],
+    ["image.yml", "image"], ["recipe.yml", "recipe"], ["promote.yml", "promote"], ["security.yml", "security"],
+  ]) {
+    const select = route(file, job);
+    assert.equal(select({ privateRepo: false }), "ubuntu-26.04", file + " " + job);
+    for (const hosted of ["ubuntu-24.04", "ubuntu-24.04-arm", "ubuntu-26.04", "ubuntu-26.04-arm"]) {
+      assert.equal(select({ privateRepo: false, hosted }), hosted, file + " " + job);
+    }
+    if (file !== "recipe.yml") {
+      assert.match(read(file), /      hosted-runner:\n(?:        [^\n]+\n)*?        default: ubuntu-26\.04\n/);
+    }
+  }
+  const recipe = route("recipe.yml", "recipe");
+  assert.equal(recipe({ privateRepo: false, profile: "linux-arm64" }), "ubuntu-26.04-arm");
+});
+
 test("a scoped restart moves just the matching work to the same platform", () => {
   const check = route("check.yml", "check");
   const recipe = route("recipe.yml", "recipe");
@@ -166,7 +187,7 @@ test("explicit modes select the stated runner and auto honors an approved fallba
   for (const select of [route("check.yml", "check"), route("recipe.yml", "recipe"), route("merge-stops.yml", "stops")]) {
     assert.equal(select({mode: "public-hosted", hosted: "ubuntu-26.04"}), "ubuntu-26.04");
     assert.equal(select({mode: "contour", labels: ["runner:github"], light: "managed-example"}), "managed-example");
-    assert.equal(select({mode: "auto", labels: ["runner:github"]}), "ubuntu-24.04");
+    assert.equal(select({mode: "auto", labels: ["runner:github"]}), "ubuntu-26.04");
     assert.equal(select({mode: "contour", privateRepo: false}), "");
     assert.equal(select({mode: "invalid"}), "");
   }
@@ -175,7 +196,7 @@ test("explicit modes select the stated runner and auto honors an approved fallba
 test("release and promotion workflows route private runs to managed-release", () => {
   for (const file of ["release.yml", "promote.yml", "merge-on-green.yml", "image-tag.yml"]) {
     const select = route(file, { "release.yml": "release", "promote.yml": "promote", "merge-on-green.yml": "merge", "image-tag.yml": "tag" }[file]);
-    assert.equal(select({ privateRepo: false, runner: "managed-linux" }), "ubuntu-24.04");
+    assert.equal(select({ privateRepo: false, runner: "managed-linux" }), "ubuntu-26.04");
     for (const runner of ["managed-release", "managed-light", "managed-small", "managed-linux", "managed-mac"])
       assert.equal(select({ runner }), "managed-release", `${file} ${runner}`);
     assert.equal(select({ runner: "managed-arm64", release: "managed-arm64" }), "managed-arm64", file);
@@ -185,7 +206,7 @@ test("release and promotion workflows route private runs to managed-release", ()
 test("public promotion accepts a standard hosted Linux image", () => {
   const select = route("promote.yml", "promote");
   assert.equal(select({ privateRepo: false, hosted: "ubuntu-26.04" }), "ubuntu-26.04");
-  assert.equal(select({ privateRepo: false, hosted: "managed-light", runner: "managed-light" }), "ubuntu-24.04");
+  assert.equal(select({ privateRepo: false, hosted: "managed-light", runner: "managed-light" }), "ubuntu-26.04");
   assert.equal(select({ hosted: "ubuntu-26.04", runner: "managed-light" }), "managed-release");
 });
 
@@ -241,12 +262,12 @@ test("bot-only private PR jobs use the maintenance lane except on release/* bran
       assert.equal(select({ ...bot, runner, headRef: "renovate/example", author: "User" }), runner);
       assert.equal(select({ ...bot, runner, event: "push" }), runner);
       assert.equal(select({ ...bot, runner, event: "release" }), runner);
-      assert.equal(select({ ...bot, runner, headRef: "renovate/example", privateRepo: false }), "ubuntu-24.04");
+      assert.equal(select({ ...bot, runner, headRef: "renovate/example", privateRepo: false }), "ubuntu-26.04");
     }
     assert.equal(check({ ...bot, runner, event: "workflow_dispatch", provider: "ours" }), runner);
-    assert.equal(check({ ...bot, runner, headRef: "renovate/example", labels: ["runner:github:linux-x64"] }), "ubuntu-24.04");
-    assert.equal(check({ ...bot, runner, headRef: "release/source-version/v1.0.0", labels: ["runner:github:linux-x64"] }), "ubuntu-24.04");
-    assert.equal(sourceVersion({ ...bot, runner, headRef: "release/source-version/v1.0.0", labels: ["runner:github"] }), "ubuntu-24.04");
+    assert.equal(check({ ...bot, runner, headRef: "renovate/example", labels: ["runner:github:linux-x64"] }), "ubuntu-26.04");
+    assert.equal(check({ ...bot, runner, headRef: "release/source-version/v1.0.0", labels: ["runner:github:linux-x64"] }), "ubuntu-26.04");
+    assert.equal(sourceVersion({ ...bot, runner, headRef: "release/source-version/v1.0.0", labels: ["runner:github"] }), "ubuntu-26.04");
     for (const light of lightRoutes) {
       for (const headRef of maintenanceBranches)
         assert.equal(light({ ...bot, runner, light: expectedLight, headRef }), expectedLight + "-maintenance", `${runner} ${headRef}`);
@@ -291,7 +312,7 @@ test("caller inputs override configured lanes and unset inputs use the configure
   assert.equal(registry({ runner: "some-other-label" }), "managed-small");
   assert.equal(registry({ registry: "custom-registry" }), "custom-registry");
   assert.equal(selectRegistry({ registry: "custom-registry" }), "custom-registry");
-  assert.equal(selectRegistry({ privateRepo: false }), "ubuntu-24.04");
+  assert.equal(selectRegistry({ privateRepo: false }), "ubuntu-26.04");
   assert.equal(release(unset), "managed-release");
   assert.equal(release({ release: "custom-release" }), "custom-release");
   assert.equal(check({ ...unset, group: "check", partRunners: { check: "custom-part" } }), "custom-part");

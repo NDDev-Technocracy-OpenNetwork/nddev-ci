@@ -29,9 +29,8 @@ test("the published strict SDK preset and generated self block use the qualified
   assert.equal(process.arch, "x64");
   assert.ok(process.env.GH_TOKEN, "the hosted job read token is required");
   const name = `nddev-ci-sdk-${randomUUID()}`;
-  const image = `${name}:test`;
-  const fixtureDirectory = path.join(root, "tests/fixtures/renovate");
   const expected = qualifiedRuntime;
+  const image = expected.image;
   const revision = run("git", ["rev-parse", "HEAD"], { cwd: root });
   const repository = process.env.GITHUB_REPOSITORY;
   assert.match(revision, /^[a-f0-9]{40}$/);
@@ -40,8 +39,12 @@ test("the published strict SDK preset and generated self block use the qualified
   assert.equal(run("git", ["show", `${revision}:renovate-sdk-inputs.json`], { cwd: root }), preset.toString().trim(), "native qualification requires the committed preset");
   const temporary = mkdtempSync(path.join(tmpdir(), "renovate-sdk-native-"));
   try {
-    run("skopeo", ["copy", `docker://${expected.image}`, `docker-daemon:${image}`]);
-    assert.equal(run("docker", ["image", "inspect", "--format", "{{.Id}}", image]), expected.configDigest, "native qualification must run the exact published image");
+    const manifest = JSON.parse(run("skopeo", ["inspect", "--raw", `docker://${image}`]));
+    assert.equal(manifest.config?.digest, expected.configDigest, "the published manifest must reference the qualified config");
+    // Docker's containerd store uses the manifest digest as the image ID, not the config digest.
+    run("docker", ["pull", "--platform", "linux/amd64", image]);
+    const digests = JSON.parse(run("docker", ["image", "inspect", "--format", "{{json .RepoDigests}}", image]));
+    assert.ok(digests.includes(image), "native qualification must run the exact published image");
     assert.equal(run("docker", ["image", "inspect", "--format", '{{index .Config.Labels "org.opencontainers.image.revision"}}', image]), expected.source);
     for (const [from, to] of [
       ["renovate-sdk-inputs.json", "preset.json"],
@@ -57,7 +60,7 @@ test("the published strict SDK preset and generated self block use the qualified
     chmodSync(path.join(temporary, "source.json"), 0o644);
     const mounts = ["preset.json", "self.json", "definition.mjs", "qualify.mjs", "source.json"].flatMap((file) => ["--mount", `type=bind,src=${path.join(temporary, file)},dst=/fixture/${file},readonly`]);
     // Only the hosted job's short-lived public-read token enters the bounded container.
-    const output = run("docker", ["run", "--rm", "--name", name, "--read-only", "--user", "12021:12021", "--cap-drop", "ALL", "--security-opt", "no-new-privileges=true", "--tmpfs", "/tmp:rw,size=32m,mode=1777", "--memory", "1g", "--cpus", "1", "--pids-limit", "128", "--env", "GITHUB_TOKEN", ...mounts, "--entrypoint", "node", image, "--test", "/fixture/qualify.mjs"], { env: { ...process.env, GITHUB_TOKEN: process.env.GH_TOKEN } });
+    const output = run("docker", ["run", "--pull=never", "--rm", "--name", name, "--read-only", "--user", "12021:12021", "--cap-drop", "ALL", "--security-opt", "no-new-privileges=true", "--tmpfs", "/tmp:rw,size=32m,mode=1777", "--memory", "1g", "--cpus", "1", "--pids-limit", "128", "--env", "GITHUB_TOKEN", ...mounts, "--entrypoint", "node", image, "--test", "/fixture/qualify.mjs"], { env: { ...process.env, GITHUB_TOKEN: process.env.GH_TOKEN } });
     const warning = "Unable to parse YAML with aliases disabled; skipping custom JSONata extraction";
     assert.ok(output.split(warning).length - 1 >= 6, "native alias refusal must report skipped files");
     assert.ok(output.includes(".github/workflows/ci.yml"));

@@ -43,7 +43,7 @@ jobs:
     name: source version
     # runner-profile:ready
     runs-on: >-
-      ${{ (!github.event.repository.private || contains(github.event.pull_request.labels.*.name, 'runner:github') || github.event_name == 'workflow_dispatch' && github.event.inputs.runner == 'github') && 'ubuntu-24.04' || (github.event_name == 'pull_request' && github.event.sender.type == 'Bot' && github.event.pull_request.user.type == 'Bot' && github.actor == github.triggering_actor && !startsWith(github.head_ref, 'release/') && contains(fromJSON(inputs['runner-maintenance'] || vars.NDDEV_CI_RUNNER_MAINTENANCE || '[]'), (inputs.runner || vars.NDDEV_CI_RUNNER)) && format('{0}-maintenance', (inputs.runner || vars.NDDEV_CI_RUNNER)) || (inputs.runner || vars.NDDEV_CI_RUNNER)) }}
+      ${{ (!github.event.repository.private || contains(github.event.pull_request.labels.*.name, 'runner:github') || github.event_name == 'workflow_dispatch' && github.event.inputs.runner == 'github') && 'ubuntu-26.04' || (github.event_name == 'pull_request' && github.event.sender.type == 'Bot' && github.event.pull_request.user.type == 'Bot' && github.actor == github.triggering_actor && !startsWith(github.head_ref, 'release/') && contains(fromJSON(inputs['runner-maintenance'] || vars.NDDEV_CI_RUNNER_MAINTENANCE || '[]'), (inputs.runner || vars.NDDEV_CI_RUNNER)) && format('{0}-maintenance', (inputs.runner || vars.NDDEV_CI_RUNNER)) || (inputs.runner || vars.NDDEV_CI_RUNNER)) }}
     timeout-minutes: 15
     permissions:
       statuses: read

@@ -94,7 +94,7 @@ test("Native scanner platform creates a private security/tmp directory under RUN
         RUNNER_TEMP: runnerTemp,
         GITHUB_ENV: envFile,
         PRIVATE: isPrivate,
-        HOSTED_RUNNER: "ubuntu-24.04",
+        HOSTED_RUNNER: "ubuntu-26.04",
         TMPDIR: "/tmp",
         TEMP: "/tmp",
         TMP: "/tmp",
@@ -137,7 +137,7 @@ test("Native scanner platform refuses missing, relative or multiline RUNNER_TEMP
       RUNNER_TEMP: badTemp,
       GITHUB_ENV: envFile,
       PRIVATE: "true",
-      HOSTED_RUNNER: "ubuntu-24.04",
+      HOSTED_RUNNER: "ubuntu-26.04",
     };
 
     const result = spawnSync("bash", ["-euo", "pipefail", "-c", script], {

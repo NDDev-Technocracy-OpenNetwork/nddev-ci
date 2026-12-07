@@ -44,7 +44,7 @@ jobs:
     name: merge on green
     # runner-profile:merge
     runs-on: >-
-      ${{ !github.event.repository.private && 'ubuntu-24.04' || (inputs['runner-release'] || vars.NDDEV_CI_RUNNER_RELEASE) }}
+      ${{ !github.event.repository.private && 'ubuntu-26.04' || (inputs['runner-release'] || vars.NDDEV_CI_RUNNER_RELEASE) }}
     environment: ${{ inputs.environment }}
     concurrency:
       group: nddev-ci-merge-${{ github.repository }}

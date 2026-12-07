@@ -293,7 +293,7 @@ test("registry-project folds into check on private single-job Linux x64 managed 
 test("workflow concurrency cancels superseded pull requests, queues branch pushes and honors retain-runs", () => {
   function evaluate(value, github, extra = {}) {
     const inputs = {
-      retain: false, runner: "managed-linux", hosted: "ubuntu-24.04", profile: "linux-x64",
+      retain: false, runner: "managed-linux", hosted: "ubuntu-26.04", profile: "linux-x64",
       workdir: ".", justfile: "justfile", recipe: "verify", arguments: "[]",
       image: "app", target: "", lock: "lock.json", context: "contour/source", ...extra,
     };
