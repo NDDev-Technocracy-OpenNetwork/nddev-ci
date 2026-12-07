@@ -409,6 +409,10 @@
       "lines": [
         {
           "role": "latest",
+          "version": "0.22.2"
+        },
+        {
+          "role": "previous",
           "version": "0.22.1"
         }
       ]
@@ -420,6 +424,10 @@
         {
           "role": "latest",
           "version": "0.9.152"
+        },
+        {
+          "role": "previous",
+          "version": "0.9.151"
         }
       ]
     },
@@ -1137,6 +1145,10 @@
       "lines": [
         {
           "role": "latest",
+          "version": "1.100.1"
+        },
+        {
+          "role": "previous",
           "version": "1.100.0"
         }
       ],
@@ -1245,10 +1257,24 @@
       "lines": [
         {
           "role": "latest",
+          "version": "3.100.1"
+        },
+        {
+          "role": "previous",
           "version": "3.100.0"
         }
       ],
       "digests": {
+        "3.100.1": {
+          "linux-arm64": {
+            "asset": "trufflehog_3.100.1_linux_arm64.tar.gz",
+            "sha256": "017b4f2124199c164579caff85c07839be1c79f6e5908b0f1dd3bccc775c6452"
+          },
+          "linux-x64": {
+            "asset": "trufflehog_3.100.1_linux_amd64.tar.gz",
+            "sha256": "b2460688116f29ce33f1afe16d14fef3fa3db928e74ba55a6c9fed392c60ad69"
+          }
+        },
         "3.100.0": {
           "linux-arm64": {
             "asset": "trufflehog_3.100.0_linux_arm64.tar.gz",
