@@ -1,7 +1,8 @@
 # A project's container image, built once in CI. A pull request builds it to
 # prove the Dockerfile and pushes nothing; dev, main and runs by hand push it to GitHub's
 # container registry under the immutable tag sha-<commit>, with BuildKit's provenance and SBOM
-# attestations. The release tags that exact digest with its version (image-tag.yml), and the
+# attestations. Opt-in architecture tags leave the full index to image-index.yml.
+# The release tags that exact digest with its version (image-tag.yml), and the
 # release's security run scans it (security.yml with images).
 name: image
 
@@ -68,6 +69,10 @@ on:
           native platform: ubuntu-24.04 (linux/amd64) or ubuntu-24.04-arm (linux/arm64).
         type: string
         default: ubuntu-24.04
+      arch-tag:
+        description: Push sha-<commit>-<arch> and leave the full index to image-index.yml.
+        type: boolean
+        default: false
     # jscpd:ignore-start -- shared protected registry snapshot secrets
     secrets:
       REGISTRY_SNAPSHOT_FIRST:
@@ -87,6 +92,9 @@ on:
       reference:
         description: The pushed image by digest, ghcr.io/<owner>/<image>@sha256:<digest>; empty when nothing was pushed.
         value: ${{ jobs.image.outputs.reference }}
+      digest:
+        description: The pushed image digest, sha256:<digest>; empty when nothing was pushed.
+        value: ${{ jobs.image.outputs.digest }}
       cache-export-failed:
         description: True on remote cache export failure, false on success or no export, unknown if diagnostics are unavailable.
         value: ${{ jobs.image.outputs.cache-export-failed }}
@@ -119,6 +127,7 @@ jobs:
       packages: write # push the image and its attestations to GitHub's container registry
     outputs:
       reference: ${{ steps.reference.outputs.reference }}
+      digest: ${{ steps.reference.outputs.digest }}
       cache-export-failed: ${{ steps.cache-diagnostics.outputs.cache-export-failed }}
       buildkit-export-seconds: ${{ steps.cache-diagnostics.outputs.buildkit-export-seconds }}
       buildkit-cached: ${{ steps.cache-diagnostics.outputs.buildkit-cached }}
@@ -129,6 +138,7 @@ jobs:
         env:
           PRIVATE: ${{ github.event.repository.private }}
           HOSTED_RUNNER: ${{ inputs.hosted-runner }}
+          ARCH_TAG: ${{ inputs.arch-tag }}
           IMAGE: ${{ inputs.image }}
           OWNER: ${{ github.repository_owner }}
           CONTEXT: ${{ inputs.context }}
@@ -147,10 +157,14 @@ jobs:
           [ -e "$RUNNER_TEMP/nddev-ci-queue-seconds" ] || : > "$RUNNER_TEMP/nddev-ci-queue-seconds"
           [ "$RUNNER_OS" = Linux ] || { echo "::error::images require a native Linux runner"; exit 1; }
           case "$(uname -m)" in
-            x86_64) echo "platform=linux/amd64" >> "$GITHUB_OUTPUT" ;;
-            aarch64 | arm64) echo "platform=linux/arm64" >> "$GITHUB_OUTPUT" ;;
+            x86_64) arch=amd64; platform=linux/amd64 ;;
+            aarch64 | arm64) arch=arm64; platform=linux/arm64 ;;
             *) echo "::error::images build natively on Linux x64 or ARM64"; exit 1 ;;
           esac
+          echo "platform=$platform" >> "$GITHUB_OUTPUT"
+          echo "arch=$arch" >> "$GITHUB_OUTPUT"
+          if [ "$ARCH_TAG" = true ]; then tag="sha-${GITHUB_SHA}-${arch}"; else tag="sha-${GITHUB_SHA}"; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -230,7 +244,7 @@ jobs:
           push: ${{ !inputs.check-artifact-traces && github.event_name != 'pull_request' && inputs.push }}
           outputs: >-
             ${{ inputs.check-artifact-traces && format('type=oci,dest={0}/nddev-ci-image.oci.tar,compression=zstd,compression-level=3', runner.temp) || (github.event_name != 'pull_request' && inputs.push) && 'type=registry,oci-mediatypes=true,compression=zstd,compression-level=3,force-compression=true' || (runner.environment == 'self-hosted' && 'type=cacheonly' || '') }}
-          tags: ${{ steps.name.outputs.name }}:sha-${{ github.sha }}
+          tags: ${{ steps.name.outputs.name }}:${{ steps.name.outputs.tag }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -277,7 +291,7 @@ jobs:
           platforms: ${{ steps.name.outputs.platform }}
           push: true
           outputs: type=registry,oci-mediatypes=true,compression=zstd,compression-level=3,force-compression=true
-          tags: ${{ steps.name.outputs.name }}:sha-${{ github.sha }}
+          tags: ${{ steps.name.outputs.name }}:${{ steps.name.outputs.tag }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -295,6 +309,7 @@ jobs:
           if [ "$PUSHED" = true ]; then
             [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::the build reported no image digest"; exit 1; }
             echo "reference=$NAME@$DIGEST" >> "$GITHUB_OUTPUT"
+            echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
             echo "### Image $NAME@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "### Image $NAME built, not pushed" >> "$GITHUB_STEP_SUMMARY"

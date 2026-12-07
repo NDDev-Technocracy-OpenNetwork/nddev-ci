@@ -198,15 +198,28 @@ test("job initializers preserve a runner's measured queue file and create an emp
       const env = {
         ...process.env, RUNNER_TEMP: root, QUEUE_FILE: queue, DIAGNOSTICS: "", REPORTS: "",
         PRIVATE: "false", HOSTED_RUNNER: "ubuntu-24.04", IMAGE: "fixture", OWNER: "owner",
+        ARCH_TAG: "false", GITHUB_SHA: "a".repeat(40),
         CONTEXT: ".", DOCKERFILE: "Dockerfile", RUNNER_OS: "Linux", GITHUB_OUTPUT: path.join(root, "output"),
       };
       rmSync(queue, {force: true});
       for (const prefilled of [false, true]) {
         if (prefilled) writeFileSync(queue, "2.75\n");
+        rmSync(env.GITHUB_OUTPUT, {force: true});
         const result = spawnSync("bash", ["-c", script], {env, encoding: "utf8"});
         assert.equal(result.status, 0, result.stderr);
         assert.equal(readFileSync(queue, "utf8"), prefilled ? "2.75\n" : "");
         assert.equal(record({...base, "INPUT_QUEUE-FILE": queue})["nddev_ci.queue_seconds"], prefilled ? 2.75 : undefined);
+        if (step === "Image name and inputs") {
+          const arch = process.arch === "arm64" ? "arm64" : "amd64";
+          const output = readFileSync(env.GITHUB_OUTPUT, "utf8").split("\n");
+          assert.ok(output.includes(`tag=sha-${env.GITHUB_SHA}`));
+          assert.ok(output.includes(`arch=${arch}`));
+          assert.ok(output.includes(`platform=linux/${arch}`));
+          rmSync(env.GITHUB_OUTPUT);
+          const tagged = spawnSync("bash", ["-c", script], {env: {...env, ARCH_TAG: "true"}, encoding: "utf8"});
+          assert.equal(tagged.status, 0, tagged.stderr);
+          assert.ok(readFileSync(env.GITHUB_OUTPUT, "utf8").split("\n").includes(`tag=sha-${env.GITHUB_SHA}-${arch}`));
+        }
       }
     }
   } finally { rmSync(root, {recursive: true, force: true}); }

@@ -1,0 +1,148 @@
+# The index of one multi-architecture image: combine the per-architecture images that image.yml
+# pushed as sha-<commit>-<arch> into one OCI index, keeping each platform's provenance and SBOM
+# attestations. Create sha-<commit> before image-tag.yml tags that digest for a release.
+name: image index
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: The image name inside the owner's namespace, as in image.yml.
+        type: string
+        required: true
+      tag:
+        description: The index tag; empty uses sha-<commit>.
+        type: string
+        default: ''
+      amd64-digest:
+        description: The digest of the amd64 image index that image.yml pushed.
+        type: string
+        required: true
+      arm64-digest:
+        description: The digest of the arm64 image index that image.yml pushed.
+        type: string
+        required: true
+      runner:
+        description: The label of our runners, required by private repositories.
+        type: string
+        default: ''
+      # jscpd:ignore-start -- shared protected registry inputs and secrets
+      registry-commit:
+        description: Exact commit of the protected registry input selected by the caller.
+        type: string
+        default: ''
+      buildx-version:
+        description: Optional exact Buildx version for GitHub-hosted runners.
+        type: string
+        default: ''
+    secrets:
+      REGISTRY_SNAPSHOT_FIRST:
+        description: Protected environment snapshot fragment.
+        required: false
+      REGISTRY_SNAPSHOT_SECOND:
+        description: Protected environment snapshot fragment.
+        required: false
+      REGISTRY_SNAPSHOT_THIRD:
+        description: Protected environment snapshot fragment.
+        required: false
+      REGISTRY_SNAPSHOT_FOURTH:
+        description: Protected environment snapshot fragment.
+        required: false
+    # jscpd:ignore-end
+    outputs:
+      reference:
+        description: The index by digest, ghcr.io/<owner>/<image>@sha256:<digest>.
+        value: ${{ jobs.index.outputs.reference }}
+      digest:
+        description: The index digest.
+        value: ${{ jobs.index.outputs.digest }}
+
+permissions: {}
+
+jobs:
+  index:
+    name: index ${{ inputs.image }}
+    runs-on: ${{ !github.event.repository.private && 'ubuntu-24.04' || inputs.runner }}
+    timeout-minutes: 15
+    environment: ${{ inputs.registry-commit != '' && format('registry-input-{0}', inputs.registry-commit) || '' }}
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      reference: ${{ steps.index.outputs.reference }}
+      digest: ${{ steps.index.outputs.digest }}
+    steps:
+      - name: Start
+        run: date +%s > "$RUNNER_TEMP/nddev-ci-started"
+
+      # jscpd:ignore-start -- shared telemetry and actions/registry-input steps
+      - name: Outside telemetry off
+        uses: $/actions/telemetry
+      - name: Receive the protected registry input
+        id: registry-input
+        if: inputs.registry-commit != ''
+        uses: $/actions/registry-input
+        with:
+          commit: ${{ inputs.registry-commit }}
+          sha256: ${{ vars.REGISTRY_SNAPSHOT_SHA256 }}
+          first: ${{ secrets.REGISTRY_SNAPSHOT_FIRST }}
+          second: ${{ secrets.REGISTRY_SNAPSHOT_SECOND }}
+          third: ${{ secrets.REGISTRY_SNAPSHOT_THIRD }}
+          fourth: ${{ secrets.REGISTRY_SNAPSHOT_FOURTH }}
+      # jscpd:ignore-end
+
+      # jscpd:ignore-start -- shared Buildx client and registry login contract
+      - name: BuildKit client
+        uses: $/actions/buildx-client
+        with:
+          buildx-version: ${{ inputs.buildx-version }}
+      - name: Container registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      # jscpd:ignore-end
+
+      - name: Assemble the index
+        id: index
+        env:
+          IMAGE: ${{ inputs.image }}
+          OWNER: ${{ github.repository_owner }}
+          TAG: ${{ inputs.tag }}
+          SHA: ${{ github.sha }}
+          AMD64: ${{ inputs.amd64-digest }}
+          ARM64: ${{ inputs.arm64-digest }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]] || { echo "::error::image must be a plain lowercase image name"; exit 1; }
+          [[ -z "$TAG" || "$TAG" =~ ^[A-Za-z][A-Za-z0-9._-]{0,127}$ ]] || { echo "::error::tag must be a plain release tag"; exit 1; }
+          [[ "$AMD64" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::amd64-digest must be one sha256 digest"; exit 1; }
+          [[ "$ARM64" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::arm64-digest must be one sha256 digest"; exit 1; }
+          [ "$AMD64" != "$ARM64" ] || { echo "::error::the two architectures must name different images"; exit 1; }
+          name="ghcr.io/${OWNER,,}/$IMAGE"
+          tag="${TAG:-sha-$SHA}"
+          docker buildx imagetools create --tag "$name:$tag" "$name@$AMD64" "$name@$ARM64"
+          raw=$(docker buildx imagetools inspect "$name:$tag" --raw)
+          jq -e '
+            [.manifests[] | select(.annotations["vnd.docker.reference.type"] == "attestation-manifest")] as $att |
+            [.manifests[] | select(.platform.os == "linux")] as $run |
+            ([$run[] | select(.platform.architecture == "amd64")] | length) == 1 and
+            ([$run[] | select(.platform.architecture == "arm64")] | length) == 1 and
+            ($att | length) == 2
+          ' <<< "$raw" > /dev/null || { echo "::error::the index must hold one amd64 image, one arm64 image and one attestation per platform"; exit 1; }
+          digest=$(docker buildx imagetools inspect "$name:$tag" --format '{{json .Manifest}}' | jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))')
+          echo "reference=$name@$digest" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "### $name:$tag = $digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Job record
+        if: always()
+        uses: $/actions/job-record
+        with:
+          task: index ${{ inputs.image }}
+          task-type: build
+          status: ${{ job.status }}
+          failure-layer: ${{ job.status == 'failure' && 'library' || '' }}
+          failure-reason: ${{ job.status == 'failure' && (steps.index.outcome == 'failure' && 'image-index-failed' || steps.registry-input.outputs.failure-reason || 'workflow-step-failed') || '' }}
+          check-run-id: ${{ job.check_run_id }}
+          started-file: ${{ runner.temp }}/nddev-ci-started
