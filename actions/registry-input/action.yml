@@ -19,8 +19,20 @@ inputs:
   fourth:
     description: Fourth fragment, if present.
     default: ''
+  fifth:
+    description: Fifth fragment, if present.
+    default: ''
+  sixth:
+    description: Sixth fragment, if present.
+    default: ''
+  seventh:
+    description: Seventh fragment, if present.
+    default: ''
+  eighth:
+    description: Eighth fragment, if present.
+    default: ''
   encoded:
-    description: Optional single concatenated base64 snapshot string (alternative to first..fourth).
+    description: Optional single concatenated base64 snapshot string (alternative to first..eighth).
     default: ''
 outputs:
   failure-reason:

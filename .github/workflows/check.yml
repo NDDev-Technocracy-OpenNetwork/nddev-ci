@@ -278,6 +278,18 @@ on:
       REGISTRY_SNAPSHOT_FOURTH:
         description: Protected environment snapshot fragment.
         required: false
+      REGISTRY_SNAPSHOT_FIFTH:
+        description: Protected environment snapshot fragment.
+        required: false
+      REGISTRY_SNAPSHOT_SIXTH:
+        description: Protected environment snapshot fragment.
+        required: false
+      REGISTRY_SNAPSHOT_SEVENTH:
+        description: Protected environment snapshot fragment.
+        required: false
+      REGISTRY_SNAPSHOT_EIGHTH:
+        description: Protected environment snapshot fragment.
+        required: false
       read-app-private-key:
         description: The App PEM key, used only while minting a scoped installation token.
         required: false
@@ -351,6 +363,10 @@ jobs:
           second: ${{ secrets.REGISTRY_SNAPSHOT_SECOND }}
           third: ${{ secrets.REGISTRY_SNAPSHOT_THIRD }}
           fourth: ${{ secrets.REGISTRY_SNAPSHOT_FOURTH }}
+          fifth: ${{ secrets.REGISTRY_SNAPSHOT_FIFTH }}
+          sixth: ${{ secrets.REGISTRY_SNAPSHOT_SIXTH }}
+          seventh: ${{ secrets.REGISTRY_SNAPSHOT_SEVENTH }}
+          eighth: ${{ secrets.REGISTRY_SNAPSHOT_EIGHTH }}
           sha256: ${{ vars.REGISTRY_SNAPSHOT_SHA256 }}
       # jscpd:ignore-end
       - name: Native task runner
@@ -433,6 +449,10 @@ jobs:
           second: ${{ secrets.REGISTRY_SNAPSHOT_SECOND }}
           third: ${{ secrets.REGISTRY_SNAPSHOT_THIRD }}
           fourth: ${{ secrets.REGISTRY_SNAPSHOT_FOURTH }}
+          fifth: ${{ secrets.REGISTRY_SNAPSHOT_FIFTH }}
+          sixth: ${{ secrets.REGISTRY_SNAPSHOT_SIXTH }}
+          seventh: ${{ secrets.REGISTRY_SNAPSHOT_SEVENTH }}
+          eighth: ${{ secrets.REGISTRY_SNAPSHOT_EIGHTH }}
           sha256: ${{ vars.REGISTRY_SNAPSHOT_SHA256 }}
       # jscpd:ignore-end
       - name: Check direct choices
@@ -514,6 +534,10 @@ jobs:
           registry-snapshot-second: ${{ secrets.REGISTRY_SNAPSHOT_SECOND }}
           registry-snapshot-third: ${{ secrets.REGISTRY_SNAPSHOT_THIRD }}
           registry-snapshot-fourth: ${{ secrets.REGISTRY_SNAPSHOT_FOURTH }}
+          registry-snapshot-fifth: ${{ secrets.REGISTRY_SNAPSHOT_FIFTH }}
+          registry-snapshot-sixth: ${{ secrets.REGISTRY_SNAPSHOT_SIXTH }}
+          registry-snapshot-seventh: ${{ secrets.REGISTRY_SNAPSHOT_SEVENTH }}
+          registry-snapshot-eighth: ${{ secrets.REGISTRY_SNAPSHOT_EIGHTH }}
           toolchains: ${{ inputs.toolchains }}
           just-version: ${{ inputs.just-version }}
           buildx-version: ${{ inputs.buildx-version }}
@@ -763,5 +787,9 @@ jobs:
       REGISTRY_SNAPSHOT_SECOND: ${{ secrets.REGISTRY_SNAPSHOT_SECOND }}
       REGISTRY_SNAPSHOT_THIRD: ${{ secrets.REGISTRY_SNAPSHOT_THIRD }}
       REGISTRY_SNAPSHOT_FOURTH: ${{ secrets.REGISTRY_SNAPSHOT_FOURTH }}
+      REGISTRY_SNAPSHOT_FIFTH: ${{ secrets.REGISTRY_SNAPSHOT_FIFTH }}
+      REGISTRY_SNAPSHOT_SIXTH: ${{ secrets.REGISTRY_SNAPSHOT_SIXTH }}
+      REGISTRY_SNAPSHOT_SEVENTH: ${{ secrets.REGISTRY_SNAPSHOT_SEVENTH }}
+      REGISTRY_SNAPSHOT_EIGHTH: ${{ secrets.REGISTRY_SNAPSHOT_EIGHTH }}
     permissions:
       contents: read

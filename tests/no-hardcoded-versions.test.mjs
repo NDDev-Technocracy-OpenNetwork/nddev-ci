@@ -81,12 +81,33 @@ test("every preparation reusable workflow receives protected registry input ahea
   ]) {
     const text = read(wf);
     assert.match(text, /^      registry-commit:$/m, `${wf} declares registry-commit`);
-    assert.match(text, /^      REGISTRY_SNAPSHOT_FIRST:$/m, `${wf} declares REGISTRY_SNAPSHOT_FIRST secret`);
+    const expectedPasses = {
+      "check.yml": ["", "", "registry-snapshot-", "secret"],
+      "nextest-shards.yml": ["registry-snapshot-", "registry-snapshot-"],
+      "recipe.yml": ["registry-snapshot-"],
+    }[path.basename(wf)] ?? [""];
+    for (const ordinal of ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"]) {
+      const secret = "REGISTRY_SNAPSHOT_" + ordinal.toUpperCase();
+      assert.ok(text.includes(`      ${secret}:\n        description: Protected environment snapshot fragment.\n        required: false\n`),
+        `${wf} declares optional ${secret}`);
+      const expression = "${{ secrets." + secret + " }}";
+      const expected = expectedPasses.map((prefix) =>
+        prefix === "secret" ? `${secret}: ${expression}` : `${prefix}${ordinal}: ${expression}`);
+      const actual = text.split("\n").map((line) => line.trim()).filter((line) => line.endsWith(expression));
+      assert.deepEqual(actual, expected, `${wf} forwards ${secret} at every pass site`);
+    }
     assert.match(text, /environment:\s*\$\{\{ (?:inputs\.mode != 'public-hosted' && github\.event\.repository\.private && )?inputs\.registry-commit != '' && format\('registry-input-\{0\}', inputs\.registry-commit\) \|\| '' \}\}/, `${wf} binds registry-input environment`);
   }
 
   // Inside actions/prepare, registry-input runs strictly ahead of frontend, hosted-sdk and image-builder.
   const prepare = read("actions/prepare/action.yml");
+  const receiver = read("actions/registry-input/action.yml");
+  for (const ordinal of ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"]) {
+    const declaration = (name) => new RegExp(`^  ${name}:\\n    description: [^\\n]+\\n    default: ''$`, "m");
+    assert.match(receiver, declaration(ordinal));
+    assert.match(prepare, declaration("registry-snapshot-" + ordinal));
+    assert.ok(prepare.includes("        " + ordinal + ": ${{ inputs.registry-snapshot-" + ordinal + " }}"));
+  }
   const regPos = prepare.indexOf("uses: $/actions/registry-input");
   assert.notEqual(regPos, -1, "actions/prepare invokes $/actions/registry-input");
   for (const target of ["uses: $/actions/frontend", "uses: $/actions/hosted-sdk", "uses: $/actions/image-builder"]) {
