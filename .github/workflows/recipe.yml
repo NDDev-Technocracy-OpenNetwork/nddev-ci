@@ -149,6 +149,10 @@ on:
           The recipe then builds with `docker buildx build $NDDEV_CI_IMAGE_BUILD_FLAGS --load`.
         type: boolean
         default: false
+      image-cache-scope:
+        description: Optional scope for a hosted in-job BuildKit cache; empty uses the workflow and job.
+        type: string
+        default: ''
       artifact-days:
         description: How many days the artifact is kept; a deployment that takes an older build sets more.
         type: number
@@ -322,6 +326,12 @@ jobs:
           recipe: ${{ inputs.prepare }}
           working-directory: ${{ inputs.working-directory }}
           justfile: ${{ inputs.justfile }}
+
+      - name: Hosted image cache
+        if: inputs.images
+        uses: $/actions/image-cache
+        with:
+          scope: ${{ inputs.image-cache-scope }}
 
       - name: Run the project command
         id: project
