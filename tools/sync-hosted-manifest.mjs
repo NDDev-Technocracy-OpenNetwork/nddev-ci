@@ -40,6 +40,7 @@ const publicSources = {
   python: "https://www.python.org/api/v2/downloads/release/",
   ruby: "https://cache.ruby-lang.org/pub/ruby/index.txt",
   rust: "https://static.rust-lang.org/dist/channel-rust-stable.toml",
+  "sentry-cli": releases("getsentry/sentry-cli"),
   shellcheck: releases("koalaman/shellcheck"),
   syft: releases("anchore/syft"),
   trivy: releases("aquasecurity/trivy"),
@@ -105,7 +106,7 @@ const [input, check] = process.argv.slice(2);
 if (!input || process.argv.length > 4 || (check !== undefined && check !== "--check"))
   throw new Error("Usage: node tools/sync-hosted-manifest.mjs technologies.toml [--check]");
 const file = new URL("../hosted-manifest.json", import.meta.url);
-const existing = readFileSync(file, "utf8");
+const existing = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
 const registry = parseToml(readFileSync(input, "utf8")).technologies;
 const technologies = syncTechnologies(registry, JSON.parse(existing).technologies);
 const content = JSON.stringify({schema_version: 1, technologies}, null, 2) + "\n";

@@ -1181,6 +1181,40 @@
         }
       }
     },
+    "sentry-cli": {
+      "kind": "tool",
+      "source": "https://github.com/getsentry/sentry-cli/releases",
+      "lines": [
+        {
+          "role": "latest",
+          "version": "3.8.2"
+        }
+      ],
+      "digests": {
+        "3.8.2": {
+          "darwin-arm64": {
+            "asset": "sentry-cli-Darwin-arm64",
+            "sha256": "c80d92b6d34eb64fe7402f56cc7968fbb15aab1c763254ad428b55cc98ec7dcf"
+          },
+          "darwin-x64": {
+            "asset": "sentry-cli-Darwin-x86_64",
+            "sha256": "084591ee1f0a43ba8696ccde30d4a79cd9a70d0fa294c5a10143a340f8f332ff"
+          },
+          "linux-arm64": {
+            "asset": "sentry-cli-Linux-aarch64",
+            "sha256": "b6e49fca868a36d20da2ada1832a0ce2f9ac7012c128207518b09d6b6c991f4d"
+          },
+          "linux-x64": {
+            "asset": "sentry-cli-Linux-x86_64",
+            "sha256": "c958865f9d4000183509ea21b1f04925d5390de6d8d87386b9e69f2b305070c3"
+          },
+          "win32-x64": {
+            "asset": "sentry-cli-Windows-x86_64.exe",
+            "sha256": "50009f23c49d6e9ff7624204c7035855303b49c5e326708ee783c1fdf783ac83"
+          }
+        }
+      }
+    },
     "shellcheck": {
       "kind": "tool",
       "source": "https://github.com/koalaman/shellcheck/releases",

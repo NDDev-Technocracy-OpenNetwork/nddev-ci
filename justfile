@@ -39,6 +39,7 @@ check: (_tools "check") scan-source-secrets
     node --check actions/registry-project/run.mjs
     node --check lib/toml.mjs
     node --check tools/sync-hosted-manifest.mjs
+    node --check tests/sync-hosted-manifest.test.mjs
     node --check lib/registry-resolve.mjs
     node --check lib/tool-prepare.mjs
     node --check actions/image-builder/resolve.mjs

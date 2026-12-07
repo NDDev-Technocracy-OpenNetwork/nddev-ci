@@ -723,11 +723,11 @@ only if every requested pair succeeds.
 The action creates or reuses the release, associates commits, uploads artifacts, then
 finalizes. Enable `deploy: true` only after an actual deployment and supply `environment`.
 
-The CLI comes from the managed tool cache or a verified hosted download. When neither
-the registry snapshot nor the hosted digest manifest declares `sentry-cli`, both
-managed and hosted callers must supply the exact version and per-architecture SHA-256
-under `sentry-cli` in the `tool-pins` JSON map. The [example](examples/sentry.yml)
-includes the Linux x64 pin. The action verifies the executable version before uploading.
+The CLI comes from the managed tool cache or a verified hosted download. The registry
+snapshot or hosted manifest supplies the exact version and platform SHA-256 digest,
+so the [example](examples/sentry.yml) needs no caller pins. If the selected registry
+does not declare `sentry-cli`, callers must supply exact pins under `sentry-cli` in
+the `tool-pins` JSON map. The action verifies the executable version before uploading.
 With `required: false`, failures warn instead of failing the job; unsuccessful operations
 have false outputs. A failed artifact
 upload prevents finalization and deployment recording. `created=false` also
