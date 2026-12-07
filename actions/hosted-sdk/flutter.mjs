@@ -16,7 +16,7 @@ import { pathToFileURL } from "node:url";
 
 import { archiveProgram } from "../../lib/native-member.mjs";
 import { ActionError } from "../../lib/release-asset.mjs";
-import { downloadArchive } from "./archive.mjs";
+import { downloadArchive, fetchSdkResource } from "./archive.mjs";
 
 const origin = "https://storage.googleapis.com/flutter_infra_release/releases";
 const systems = { linux: "linux", darwin: "macos", win32: "windows" };
@@ -54,10 +54,7 @@ export async function install(environment = process.env) {
   const cache = environment.RUNNER_TOOL_CACHE;
   const temp = environment.RUNNER_TEMP;
   if (!cache || !temp) throw new ActionError("The runner tool cache and temporary folder are required.");
-  const manifest = await fetch(`${origin}/releases_${systems[process.platform]}.json`, {
-    redirect: "error",
-    signal: AbortSignal.timeout(60000),
-  });
+  const manifest = await fetchSdkResource(`${origin}/releases_${systems[process.platform]}.json`, "Flutter release manifest", 60000);
   if (!manifest.ok) throw new ActionError(`The Flutter release manifest failed: HTTP ${manifest.status}.`);
   const release = selectRelease(await manifest.json(), version, process.platform, process.arch);
   const root = path.join(cache, "flutter", `${version}-${process.arch}`);
