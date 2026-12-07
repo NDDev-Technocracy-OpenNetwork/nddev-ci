@@ -12,7 +12,7 @@ test("sync exports Sentry CLI and --check rejects a stale hosted manifest withou
   for (const file of ["tools/sync-hosted-manifest.mjs", "lib/toml.mjs"])
     copyFileSync(new URL(`../${file}`, import.meta.url), path.join(root, file));
 
-  const original = readFileSync(new URL("../hosted-manifest.json", import.meta.url), "utf8");
+  const original = readFileSync(new URL("../hosted-manifest.json", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const manifest = JSON.parse(original);
   const registry = path.join(root, "technologies.toml");
   const output = path.join(root, "hosted-manifest.json");
@@ -45,4 +45,10 @@ test("sync exports Sentry CLI and --check rejects a stale hosted manifest withou
   const current = run("--check");
   assert.equal(current.status, 0, current.stderr);
   assert.equal(readFileSync(output, "utf8"), original);
+
+  const windows = original.replaceAll("\n", "\r\n");
+  writeFileSync(output, windows);
+  const windowsCheck = run("--check");
+  assert.equal(windowsCheck.status, 0, windowsCheck.stderr);
+  assert.equal(readFileSync(output, "utf8"), windows);
 });

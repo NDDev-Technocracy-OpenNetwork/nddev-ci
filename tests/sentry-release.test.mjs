@@ -154,16 +154,18 @@ test("Dart output reflects every pair and Proguard output reports only a success
   assert.equal(failed["dart-symbol-maps-uploaded"], "true");
 });
 
+const platforms = [
+  ["linux", "x64", "sentry-cli-Linux-x86_64"],
+  ["linux", "arm64", "sentry-cli-Linux-aarch64"],
+  ["darwin", "x64", "sentry-cli-Darwin-x86_64"],
+  ["darwin", "arm64", "sentry-cli-Darwin-arm64"],
+  ["win32", "x64", "sentry-cli-Windows-x86_64.exe"],
+];
+
 test("bare release tags and cross-platform assets are derived from exact tool pins", () => {
   const sha256 = "a".repeat(64);
   const caller = {version: "3.8.2", sha256: { x64: sha256, arm64: sha256 }};
-  for (const [platform, arch, asset] of [
-    ["linux", "x64", "sentry-cli-Linux-x86_64"],
-    ["linux", "arm64", "sentry-cli-Linux-aarch64"],
-    ["darwin", "x64", "sentry-cli-Darwin-x86_64"],
-    ["darwin", "arm64", "sentry-cli-Darwin-arm64"],
-    ["win32", "x64", "sentry-cli-Windows-x86_64.exe"],
-  ]) {
+  for (const [platform, arch, asset] of platforms) {
     const pin = releaseToolSelection({technologies: {}}, caller, platform, arch);
     assert.equal(pin.asset, asset);
     assert.equal(githubReleaseAsset(pin, pin.version).tag, caller.version);
@@ -186,13 +188,7 @@ test("Sentry CLI resolves all supported hosted platforms without caller pins", (
   const snapshot = loadRegistrySource({ RUNNER_ENVIRONMENT: "github-hosted" });
   const entry = snapshot.technologies["sentry-cli"];
   const version = entry.lines.find(({ role }) => role === "latest").version;
-  for (const [platform, arch, asset] of [
-    ["linux", "x64", "sentry-cli-Linux-x86_64"],
-    ["linux", "arm64", "sentry-cli-Linux-aarch64"],
-    ["darwin", "x64", "sentry-cli-Darwin-x86_64"],
-    ["darwin", "arm64", "sentry-cli-Darwin-arm64"],
-    ["win32", "x64", "sentry-cli-Windows-x86_64.exe"],
-  ]) {
+  for (const [platform, arch, asset] of platforms) {
     const pin = releaseToolSelection(snapshot, undefined, platform, arch);
     const spec = entry.digests[version][`${platform}-${arch}`];
     assert.equal(pin.version, version);

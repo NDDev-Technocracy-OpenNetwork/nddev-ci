@@ -106,7 +106,7 @@ const [input, check] = process.argv.slice(2);
 if (!input || process.argv.length > 4 || (check !== undefined && check !== "--check"))
   throw new Error("Usage: node tools/sync-hosted-manifest.mjs technologies.toml [--check]");
 const file = new URL("../hosted-manifest.json", import.meta.url);
-const existing = readFileSync(file, "utf8");
+const existing = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
 const registry = parseToml(readFileSync(input, "utf8")).technologies;
 const technologies = syncTechnologies(registry, JSON.parse(existing).technologies);
 const content = JSON.stringify({schema_version: 1, technologies}, null, 2) + "\n";
