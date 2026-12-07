@@ -40,6 +40,7 @@ const publicSources = {
   python: "https://www.python.org/api/v2/downloads/release/",
   ruby: "https://cache.ruby-lang.org/pub/ruby/index.txt",
   rust: "https://static.rust-lang.org/dist/channel-rust-stable.toml",
+  "sentry-cli": releases("getsentry/sentry-cli"),
   shellcheck: releases("koalaman/shellcheck"),
   syft: releases("anchore/syft"),
   trivy: releases("aquasecurity/trivy"),

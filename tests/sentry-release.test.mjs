@@ -5,7 +5,7 @@ import {
   executeReleasePlan, releaseEnvironment, releaseGate, releasePlan,
 } from "../lib/sentry-release.mjs";
 import { releaseToolSelection } from "../actions/sentry-release/run.mjs";
-import { githubReleaseAsset } from "../lib/registry-resolve.mjs";
+import { githubReleaseAsset, loadRegistrySource } from "../lib/registry-resolve.mjs";
 
 const identity = {
   INPUT_ORG: "example-org",
@@ -180,4 +180,27 @@ test("bare release tags and cross-platform assets are derived from exact tool pi
   });
   assert.throws(() => releaseToolSelection(snapshot, {...caller, version: "9.9.9"}, "linux", "x64"), /outside/);
   assert.throws(() => releaseToolSelection(snapshot, caller, "win32", "arm64"), /runner/);
+});
+
+test("Sentry CLI resolves all supported hosted platforms without caller pins", () => {
+  const snapshot = loadRegistrySource({ RUNNER_ENVIRONMENT: "github-hosted" });
+  const entry = snapshot.technologies["sentry-cli"];
+  const version = entry.lines.find(({ role }) => role === "latest").version;
+  for (const [platform, arch, asset] of [
+    ["linux", "x64", "sentry-cli-Linux-x86_64"],
+    ["linux", "arm64", "sentry-cli-Linux-aarch64"],
+    ["darwin", "x64", "sentry-cli-Darwin-x86_64"],
+    ["darwin", "arm64", "sentry-cli-Darwin-arm64"],
+    ["win32", "x64", "sentry-cli-Windows-x86_64.exe"],
+  ]) {
+    const pin = releaseToolSelection(snapshot, undefined, platform, arch);
+    const spec = entry.digests[version][`${platform}-${arch}`];
+    assert.equal(pin.version, version);
+    assert.equal(pin.repository, "getsentry/sentry-cli");
+    assert.equal(pin.asset, asset);
+    assert.equal(pin.sha256, spec.sha256);
+    assert.match(pin.sha256, /^[a-f0-9]{64}$/);
+    assert.equal(githubReleaseAsset(pin, pin.version).tag, version);
+  }
+  assert.throws(() => releaseToolSelection(snapshot, undefined, "win32", "arm64"), /no win32-arm64 digest/);
 });
