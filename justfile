@@ -27,6 +27,7 @@ check: (_tools "check") scan-source-secrets
     rustfmt --edition 2024 --check tests/recipe-routing.rs
     node tools/renovate-sdk.mjs --check
     node tools/runner-profiles.mjs --check
+    node --check tools/runner-profiles.mjs
     node --check lib/renovate-sdk.mjs
     node --check tools/renovate-sdk.mjs
     node --check tests/renovate-sdk.test.mjs
@@ -52,6 +53,8 @@ check: (_tools "check") scan-source-secrets
     node --check tests/registry-action.test.mjs
     node --check tests/registry-snapshot-e2e.test.mjs
     node --check tests/registry-digests.test.mjs
+    node --check tests/hosted-cache.test.mjs
+    node --check tests/image-cache.test.mjs
     node --check tests/no-hardcoded-versions.test.mjs
     node --check tests/registry-input.test.mjs
     node --check tests/registry-project.test.mjs

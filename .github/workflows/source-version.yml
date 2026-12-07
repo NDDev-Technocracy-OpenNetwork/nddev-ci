@@ -19,10 +19,14 @@ on:
         description: Maximum status records, including history, admitted in one complete read pass.
         type: number
         required: true
+      runner-maintenance:
+        description: JSON array of managed labels with a maintenance lane; empty uses the configured list.
+        type: string
+        default: ''
       runner:
         description: Private runner label; public callers use a free hosted runner.
         type: string
-        default: nddev-linux-light
+        default: ''
     outputs:
       state:
         description: ready for full builds, or short-check for an ordinary pull request.
@@ -37,7 +41,9 @@ concurrency:
 jobs:
   ready:
     name: source version
-    runs-on: ${{ (!github.event.repository.private || contains(github.event.pull_request.labels.*.name, 'runner:github') || (github.event_name == 'workflow_dispatch' && github.event.inputs.runner == 'github')) && 'ubuntu-24.04' || (github.event_name == 'pull_request' && github.event.sender.type == 'Bot' && github.event.pull_request.user.type == 'Bot' && github.actor == github.triggering_actor && !startsWith(github.head_ref, 'release/') && fromJSON('{"nddev-linux-bounded":"nddev-linux-bounded-maintenance","nddev-linux-light":"nddev-linux-light-maintenance","nddev-linux-small":"nddev-linux-small-maintenance","nddev-linux-standart":"nddev-linux-standart-maintenance"}')[inputs.runner] || inputs.runner) }}
+    # runner-profile:ready
+    runs-on: >-
+      ${{ (!github.event.repository.private || contains(github.event.pull_request.labels.*.name, 'runner:github') || github.event_name == 'workflow_dispatch' && github.event.inputs.runner == 'github') && 'ubuntu-24.04' || (github.event_name == 'pull_request' && github.event.sender.type == 'Bot' && github.event.pull_request.user.type == 'Bot' && github.actor == github.triggering_actor && !startsWith(github.head_ref, 'release/') && contains(fromJSON(inputs['runner-maintenance'] || vars.NDDEV_CI_RUNNER_MAINTENANCE || '[]'), (inputs.runner || vars.NDDEV_CI_RUNNER)) && format('{0}-maintenance', (inputs.runner || vars.NDDEV_CI_RUNNER)) || (inputs.runner || vars.NDDEV_CI_RUNNER)) }}
     timeout-minutes: 15
     permissions:
       statuses: read

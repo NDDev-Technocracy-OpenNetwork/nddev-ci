@@ -10,6 +10,10 @@ on:
         description: The tracked JSON lock that selects the registry commit.
         type: string
         required: true
+      runner-registry:
+        description: Managed Linux x64 label for registry jobs; empty uses the configured registry lane.
+        type: string
+        default: ''
     outputs:
       commit:
         description: The exact commit to use for the protected registry input.
@@ -20,7 +24,9 @@ concurrency:
   cancel-in-progress: ${{ !inputs.retain-runs && github.event_name == 'pull_request' }}
 jobs:
   select:
-    runs-on: ${{ github.event.repository.private && 'nddev-linux-light' || 'ubuntu-24.04' }}
+    # runner-profile:select
+    runs-on: >-
+      ${{ github.event.repository.private && (inputs['runner-registry'] || vars.NDDEV_CI_RUNNER_REGISTRY) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       contents: read

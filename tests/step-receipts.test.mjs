@@ -468,7 +468,7 @@ test("PR receipts are reused by dev plan so only uncached parts run, and cross-a
       { label: "verify: test", task: "verify: test", group: "test", argv: ["test"] },
       { label: "verify: build", task: "verify: build", group: "build", argv: ["build"] },
     ];
-    const receiptInputs = JSON.stringify({ "reuse-receipts": true, "cache-epoch": "1", "canary-percent": 0, runner: "nddev-linux-standart" });
+    const receiptInputs = JSON.stringify({ "reuse-receipts": true, "cache-epoch": "1", "canary-percent": 0, "runner-profile": "linux-x64" });
     const planResult = await stepReceiptMain({
       ...commonEnv, GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/dev", GITHUB_RUN_ID: "55002",
       GITHUB_STEP_SUMMARY: planSummary, INPUT_MODE: "plan", INPUT_MATRIX: JSON.stringify(fullMatrix),
@@ -505,7 +505,7 @@ test("PR receipts are reused by dev plan so only uncached parts run, and cross-a
     assert.equal(summaryResult.reusedRunId, "55001");
     assert.match(readFileSync(joinSummary, "utf8"), /https:\/\/github\.com\/owner\/project\/actions\/runs\/55001/);
 
-    const armTarget = targetRunnerForPart({ privateRepo: true, runner: "nddev-linux-standart" });
+    const armTarget = targetRunnerForPart({ privateRepo: true, environment: commonEnv, runnerProfile: "linux-x64" });
     assert.equal(planMatchesTarget({ ...commonEnv, RUNNER_ARCH: "ARM64", NDDEV_CI_RUNNER_PROFILE: "linux-arm64" }, armTarget), false);
     const armResult = await stepReceiptMain({
       ...commonEnv, RUNNER_ARCH: "ARM64", NDDEV_CI_RUNNER_PROFILE: "linux-arm64",
