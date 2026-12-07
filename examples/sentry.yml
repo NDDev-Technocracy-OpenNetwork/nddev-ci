@@ -1,0 +1,22 @@
+name: release symbols
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sentry:
+    runs-on: ubuntu-24.04
+    steps:
+      # Build the exact SDK release and its symbols before this step.
+      - name: Sentry release and symbols
+        uses: NDDev-Technocracy-OpenNetwork/nddev-ci/actions/sentry-release@RELEASE_COMMIT # RELEASE_VERSION
+        with:
+          org: ${{ vars.SENTRY_ORG }}
+          project: ${{ vars.SENTRY_PROJECT }}
+          auth-token: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          release: ${{ github.sha }}
+          environment: production
+          # debug-files: target/release
+          # sourcemaps: dist
+          # proguard: build/mapping.txt
+          # dart-symbol-maps: build/map.json=build/app.symbols

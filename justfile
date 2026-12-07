@@ -112,6 +112,10 @@ check: (_tools "check") scan-source-secrets
     node --check actions/daily-sbom/run.mjs
     node --check tests/daily-sbom-native.mjs
     node --check tests/daily-sbom.test.mjs
+    node --check actions/sentry-release/run.mjs
+    node --check lib/sentry-release.mjs
+    node --check tests/sentry-release.test.mjs
+    node --check tests/sentry-release-native.mjs
     node --check tests/secret-policy-native.mjs
     node --check lib/secret-policy.mjs
     node --check lib/secret-scan.mjs
@@ -208,6 +212,7 @@ test:
     node --test tests/dependency-native.mjs
     node --test tests/daily-osv-native.mjs
     node --test tests/daily-sbom-native.mjs
+    node --test tests/sentry-release-native.mjs
 
 # Package the checked source for services running outside GitHub Actions.
 package-tools:

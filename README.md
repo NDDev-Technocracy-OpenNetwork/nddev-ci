@@ -689,6 +689,41 @@ selects a newer version, and `initial-version` sets the first release.
 must reproduce the released package from tagged source. Public artifact attestations
 use `provenance.yml`; private repositories use release verification.
 
+## Sentry release and symbols
+
+Use [sentry-release](actions/sentry-release/action.yml) after building the exact files
+that will ship, in a caller job such as [examples/sentry.yml](examples/sentry.yml).
+It runs only when enabled and `org`, `project`, `release` and `auth-token` are all set.
+Otherwise it returns `skipped=true` without preparing tools or invoking the CLI.
+Pass the auth token as a secret; it stays in the CLI environment. Set `url` for a
+self-hosted Sentry server. Callers own event gating and token permissions.
+
+Set `release` to the exact value the SDK reports, not necessarily a Git tag.
+The default commit mode associates the caller's repository and SHA. Override
+`commit-repository` and `commit-sha` if needed, or select `auto`, `local` or `none`.
+Auto and local require a checkout with the relevant Git history.
+
+| Build output | Input |
+| --- | --- |
+| Web bundles and maps | `sourcemaps` (injects debug IDs, then uploads) |
+| Rust binaries, iOS dSYMs, Android ELF | `debug-files` |
+| Android R8 mappings | `proguard` (UUID properties in `RUNNER_TEMP/proguard-uuids.properties`) |
+| Dart obfuscation mapping and debug file | `dart-symbol-maps` (`MAPPING=DEBUG_FILE` per line) |
+
+Paths are newline-separated. Build web sourcemaps without another uploader, and
+publish the injected bundles while excluding the maps from public deployment.
+`dist` should match the SDK distribution; `sourcemaps-dist` overrides it for web uploads.
+The action creates or reuses the release, associates commits, uploads artifacts, then
+finalizes. Enable `deploy: true` only after an actual deployment and supply `environment`.
+
+The CLI comes from the managed tool cache or the hosted digest manifest. An explicit
+`tool-pins` JSON map may supply the exact version and per-architecture SHA-256 under
+`sentry-cli` when the manifest does not yet include it. The action verifies the
+executable version before uploading. With `required: false`, failures warn instead
+of failing the job; unsuccessful operations have false outputs. A failed artifact
+upload prevents finalization and deployment recording. `created=false` also
+covers an existing release. Outputs are listed in the action declaration.
+
 ## Job records
 
 [job-record](actions/job-record/action.yml) ends each job with a summary and one
