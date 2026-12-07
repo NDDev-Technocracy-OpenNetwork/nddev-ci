@@ -34,6 +34,7 @@ version inputs are still available for projects that need to select a particular
 | [recipe.yml](.github/workflows/recipe.yml) | One project recipe in a native platform matrix |
 | [nextest-shards.yml](.github/workflows/nextest-shards.yml) | Opt-in cargo-nextest archive build and parallel shard test execution |
 | [image.yml](.github/workflows/image.yml) | Build a native container image and push it by source commit |
+| [image-index.yml](.github/workflows/image-index.yml) | Combine native amd64 and arm64 image digests into one OCI index |
 | [source-version.yml](.github/workflows/source-version.yml) | Require a trusted readiness status before full-build fan-out |
 | [promote.yml](.github/workflows/promote.yml) | Move `main` forward to the newest `dev` commit whose full check passed, then start the release |
 | [merge-on-green.yml](.github/workflows/merge-on-green.yml) | Merge a labelled pull request once every check of its head passed |
@@ -42,6 +43,38 @@ version inputs are still available for projects that need to select a particular
 | [registry.yml](.github/workflows/registry.yml) | Publish released files to crates.io or PyPI through trusted publishing |
 | [provenance.yml](.github/workflows/provenance.yml) | Attest artifacts of a public repository's build |
 | [security.yml](.github/workflows/security.yml) | Daily secrets, dependency, licence, SBOM and image scans |
+
+## Multi-architecture images
+
+Use [image.yml](.github/workflows/image.yml) once per native Linux platform with the same
+`image` name, `push: true` and `arch-tag: true`. On hosted runners, select
+`ubuntu-24.04` for amd64 and `ubuntu-24.04-arm` for arm64 with `hosted-runner`.
+Each build on a non-PR event pushes `sha-<commit>-<arch>` and returns the digest of
+its OCI index, which includes provenance and SBOM attestations.
+
+Call [image-index.yml](.github/workflows/image-index.yml) in a job that needs both builds.
+Pass their `digest` outputs as `amd64-digest` and `arm64-digest`. Use this job only
+on trusted non-PR events that push both images: pull requests do not push images,
+and the index workflow itself writes to GHCR without an event guard.
+All three caller jobs need `contents: read` and `packages: write` permissions.
+
+| Index input | Meaning |
+| --- | --- |
+| `image` | Required image name below `ghcr.io/<owner>/`, matching both builds |
+| `amd64-digest`, `arm64-digest` | Required, distinct `sha256:<digest>` values from the native builds of the same commit |
+| `tag` | Optional index tag; defaults to `sha-<commit>` |
+| `runner` | Managed runner label for private repositories; defaults to `vars.NDDEV_CI_RUNNER`. Public repositories use `ubuntu-24.04` |
+| `registry-commit` | Optional exact protected registry commit, with the corresponding snapshot secrets |
+| `buildx-version` | Optional exact hosted Buildx version; otherwise resolved from the selected registry or hosted manifest |
+
+The index workflow does not rebuild the images. It verifies that the resulting index
+contains one Linux image for each architecture and two attestation manifests. It returns
+`digest` and `reference` (the GHCR image by index digest).
+Keep the default index tag so [image-tag.yml](.github/workflows/image-tag.yml) can give
+that exact index its release version without rebuilding.
+See the runnable [image index smoke workflow](.github/workflows/image-index-smoke.yml)
+for the two native build jobs and their dependent index job. Use the same release commit
+for both reusable workflows in a caller.
 
 ## Prepared source
 
@@ -487,14 +520,22 @@ A public run is bound by the plan's limits, not by minutes. On the free plan for
 
 What the library does, and what a project's workflows follow:
 
-- **Caches.** Only pushes to `dev` and `main` and scheduled runs write caches; a pull request reads
-  them. A cache written by a pull request belongs to its merge ref, only that pull request's
-  reruns can restore it, and it evicts the shared ones. [hosted-cache](actions/hosted-cache/action.yml)
-  applies this. A BuildKit `type=gha` cache follows the same rule: written only by a push to the
-  integration branch, in `mode=min` (the image's own layers), one scope per architecture.
-- **Cache budget.** A repository keeps its cache well under 10 GB (`gh cache list`). Once it is
-  over, the least recently used entries leave first, and an artifact that takes minutes to rebuild,
-  such as a compiled historical binary, is lost with them.
+- **Caches.** Hosted dependency caches write only on pushes, manual runs and scheduled runs on
+  `dev` or `main`; other runs only read them. A cache written by a pull request belongs to its
+  merge ref, only that pull request's reruns can restore it, and it can evict the shared ones.
+  [hosted-cache](actions/hosted-cache/action.yml) applies the dependency cache policy.
+  Hosted BuildKit caches in [image.yml](.github/workflows/image.yml) and
+  [image-cache](actions/image-cache/action.yml) import with `type=gha,scope=...` and export
+  only on non-PR events with
+  `type=gha,mode=max,compression=zstd,compression-level=3,ignore-error=true,scope=...`.
+  Pull requests only import. The export includes intermediate build layers and cache export
+  failures do not fail the build. The workflow uses scope `image-<image>`; the action uses
+  `recipe-<scope>` with the workflow and job as its default scope. These scopes do not
+  automatically include the architecture.
+- **Cache budget.** Keep the combined dependency and BuildKit caches well under the default
+  10 GB repository limit (`gh cache list`). Above that limit, the least recently used entries
+  leave first, and an artifact that takes minutes to rebuild, such as a compiled historical
+  binary, is lost with them.
 - **macOS.** A run plans its macOS jobs within five. Platform-independent work runs on Linux, a
   macOS leg runs in the full check rather than on every pull request, and a suite whose shards each
   pay a fixed setup cost runs as one shard on macOS.
