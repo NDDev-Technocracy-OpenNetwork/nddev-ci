@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { maximumSnapshotBytes, requireRegistryIdentity, verifyRegistrySnapshot } from "../../lib/registry-snapshot.mjs";
 
-const chunks = ["FIRST", "SECOND", "THIRD", "FOURTH"];
+const chunks = ["FIRST", "SECOND", "THIRD", "FOURTH", "FIFTH", "SIXTH", "SEVENTH", "EIGHTH"];
 
 export function snapshot(environment) {
   const commit = environment.INPUT_COMMIT;
@@ -19,6 +19,10 @@ export function snapshot(environment) {
     armored = combined;
   } else {
     const input = chunks.map((name) => environment["INPUT_" + name] || "");
+    const last = input.findLastIndex((part) => part !== "");
+    if (input.slice(0, last + 1).some((part) => part === "")) {
+      throw new Error("Protected registry snapshot fragments have a gap.");
+    }
     if (!input[0] || input.some((part) => part.length > 46_000)) {
       throw new Error("Protected registry snapshot is missing or oversized.");
     }

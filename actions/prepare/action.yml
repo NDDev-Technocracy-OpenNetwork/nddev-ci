@@ -32,6 +32,18 @@ inputs:
   registry-snapshot-fourth:
     description: Fourth fragment of the protected registry snapshot.
     default: ''
+  registry-snapshot-fifth:
+    description: Fifth fragment of the protected registry snapshot.
+    default: ''
+  registry-snapshot-sixth:
+    description: Sixth fragment of the protected registry snapshot.
+    default: ''
+  registry-snapshot-seventh:
+    description: Seventh fragment of the protected registry snapshot.
+    default: ''
+  registry-snapshot-eighth:
+    description: Eighth fragment of the protected registry snapshot.
+    default: ''
   toolchains:
     description: Optional comma-separated registry toolchain names resolved from NDDEV_CI_REGISTRY_SNAPSHOT.
     default: ''
@@ -236,6 +248,10 @@ runs:
         second: ${{ inputs.registry-snapshot-second }}
         third: ${{ inputs.registry-snapshot-third }}
         fourth: ${{ inputs.registry-snapshot-fourth }}
+        fifth: ${{ inputs.registry-snapshot-fifth }}
+        sixth: ${{ inputs.registry-snapshot-sixth }}
+        seventh: ${{ inputs.registry-snapshot-seventh }}
+        eighth: ${{ inputs.registry-snapshot-eighth }}
     # jscpd:ignore-end
 
     - name: The job's own read token for the project commands

@@ -23,7 +23,7 @@ import { resolveBetterleaksVersion } from "../lib/secret-scan.mjs";
 import { prepareLinuxTools } from "../lib/tool-prepare.mjs";
 import { writeSdkRegistry } from "./fixtures/sdk-registry.mjs";
 
-function deliverSnapshot(tempDir, commit, toml) {
+function deliverSnapshot(tempDir, commit, toml, fragmentCount) {
   const bytes = Buffer.from(JSON.stringify({
     schema_version: 1,
     registry_commit: commit,
@@ -32,10 +32,15 @@ function deliverSnapshot(tempDir, commit, toml) {
   const encoded = gzipSync(bytes).toString("base64");
   const envFile = path.join(tempDir, `env-${commit.slice(0, 8)}`);
   const stateFile = path.join(tempDir, `state-${commit.slice(0, 8)}`);
+  const fragments = ["FIRST", "SECOND", "THIRD", "FOURTH", "FIFTH", "SIXTH", "SEVENTH", "EIGHTH"];
+  const inputs = Object.fromEntries(fragments.slice(0, fragmentCount).map((name, index) => [
+    "INPUT_" + name,
+    encoded.slice(Math.floor(encoded.length * index / fragmentCount), Math.floor(encoded.length * (index + 1) / fragmentCount)),
+  ]));
   registryInputMain({
     INPUT_COMMIT: commit,
     INPUT_SHA256: createHash("sha256").update(bytes).digest("hex"),
-    INPUT_FIRST: encoded,
+    ...inputs,
     RUNNER_TEMP: tempDir,
     GITHUB_ENV: envFile,
     GITHUB_STATE: stateFile,
@@ -147,8 +152,8 @@ lines = [{ version = "${v.actionVersion}", role = "latest", commit = "${v.action
     const v1 = { node: "26.13.1", just: "1.59.0", betterleaks: "1.10.1", alpine: "3.24.4", actionVersion: "7.0.1", actionCommit: actionV1 };
     const v2 = { node: "26.14.0", just: "1.60.0", betterleaks: "1.11.0", alpine: "3.25.0", actionVersion: "7.1.0", actionCommit: actionV2 };
 
-    const snap1Path = deliverSnapshot(root, "1".repeat(40), buildToml(v1));
-    const snap2Path = deliverSnapshot(root, "2".repeat(40), buildToml(v2));
+    const snap1Path = deliverSnapshot(root, "1".repeat(40), buildToml(v1), 4);
+    const snap2Path = deliverSnapshot(root, "2".repeat(40), buildToml(v2), 8);
 
     for (const [snapPath, v, tag] of [[snap1Path, v1, "v1"], [snap2Path, v2, "v2"]]) {
       const snap = loadRegistrySnapshot({ NDDEV_CI_REGISTRY_SNAPSHOT: snapPath });

@@ -77,6 +77,18 @@ on:
       REGISTRY_SNAPSHOT_FOURTH:
         description: Protected environment snapshot fragment.
         required: false
+      REGISTRY_SNAPSHOT_FIFTH:
+        description: Protected environment snapshot fragment.
+        required: false
+      REGISTRY_SNAPSHOT_SIXTH:
+        description: Protected environment snapshot fragment.
+        required: false
+      REGISTRY_SNAPSHOT_SEVENTH:
+        description: Protected environment snapshot fragment.
+        required: false
+      REGISTRY_SNAPSHOT_EIGHTH:
+        description: Protected environment snapshot fragment.
+        required: false
     # jscpd:ignore-end
 
 permissions: {}
@@ -151,6 +163,10 @@ jobs:
           second: ${{ secrets.REGISTRY_SNAPSHOT_SECOND }}
           third: ${{ secrets.REGISTRY_SNAPSHOT_THIRD }}
           fourth: ${{ secrets.REGISTRY_SNAPSHOT_FOURTH }}
+          fifth: ${{ secrets.REGISTRY_SNAPSHOT_FIFTH }}
+          sixth: ${{ secrets.REGISTRY_SNAPSHOT_SIXTH }}
+          seventh: ${{ secrets.REGISTRY_SNAPSHOT_SEVENTH }}
+          eighth: ${{ secrets.REGISTRY_SNAPSHOT_EIGHTH }}
       # jscpd:ignore-end
 
       - name: Merge stops
