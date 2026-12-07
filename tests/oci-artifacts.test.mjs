@@ -699,6 +699,298 @@ test("OCI falls back to a new upload when status reports 404 or 416", async (t) 
   }
 });
 
+async function startForeignStatusServer(t) {
+  const requests = [];
+  const server = await startHttp((req, res) => {
+    requests.push({ url: req.url, authorization: req.headers.authorization });
+    res.writeHead(204, { Range: "0-3", Location: `${server.url}/session` });
+    res.end();
+  });
+  t.after(server.close);
+  return { url: server.url, requests };
+}
+
+function twoHopStatus(pkg, marker, secondStatus, secondHeaders = {}, secondBody = "") {
+  return (req, res, details) => {
+    if (!req.url.includes(`${marker}=1`)) {
+      res.writeHead(303, { Location: `/v2/${pkg}/blobs/uploads/${details.id}?${marker}=1` });
+      res.end();
+      return;
+    }
+    const headers = typeof secondHeaders === "function" ? secondHeaders(details) : secondHeaders;
+    res.writeHead(secondStatus, headers);
+    res.end(secondBody);
+  };
+}
+
+test("OCI falls back to a new upload on 405 and non-resumable 303 status responses without leaking credentials", async (t) => {
+  const work = pushWorkspace(t, "hello, registry");
+  const pkg = packageName(where.repository);
+  const foreign = await startForeignStatusServer(t);
+  const respond = (status, headers, body = "") => (_req, res) => {
+    res.writeHead(status, headers);
+    res.end(body);
+  };
+
+  const cases = [
+    [
+      "405 unsupported", 1,
+      respond(405, { "Content-Type": "application/json" }, JSON.stringify({ errors: [{ code: "UNSUPPORTED" }] })),
+    ],
+    ["cross-origin 303 to foreign server", 1, respond(303, { Location: `${foreign.url}/packages/container/upload` }, "<html>redirect</html>")],
+    [
+      "cross-origin 303 to github.com web page", 1,
+      (_req, res, details) => {
+        res.writeHead(303, {
+          Location: `https://github.com/-/v2/packages/container/package/fixture-org%2Fprivate-project%2Fblobs%2Fupload%2F${details.id}`,
+        });
+        res.end();
+      },
+    ],
+    ["303 without Location", 1, respond(303)],
+    ["303 with protocol-relative cross-origin Location", 1, respond(303, { Location: "//example.com/v2/status" })],
+    [
+      "303 with embedded credentials", 1,
+      (_req, res, _details, regUrl) => {
+        const origin = new URL(regUrl);
+        res.writeHead(303, { Location: `${origin.protocol}//user:pass@${origin.host}/v2/status` });
+        res.end();
+      },
+    ],
+    [
+      "303 with fragment", 1,
+      (_req, res, details) => {
+        res.writeHead(303, { Location: `/v2/${pkg}/blobs/uploads/${details.id}?status=1#frag` });
+        res.end();
+      },
+    ],
+    ["same-origin 303 redirect loop", 2, twoHopStatus(pkg, "hop", 303, { Location: `${foreign.url}/never-follow` })],
+    ["same-origin 303 to 200 HTML page", 2, twoHopStatus(pkg, "page", 200, { "Content-Type": "text/html" }, "<html>not found</html>")],
+    ["same-origin 303 to 404", 2, twoHopStatus(pkg, "missing", 404)],
+  ];
+
+  for (const [name, expectedStatusRequests, handleStatus] of cases) {
+    await t.test(name, async (subtest) => {
+      let failed = false;
+      let statusRequests = 0;
+      const sessions = [];
+      let regUrl = "";
+      const reg = await startOciRegistry({
+        onPushRequest(stage, req, res, details) {
+          if (stage === "blob chunk") {
+            sessions.push(details.id);
+            if (!failed && details.contentRange === "4-7") {
+              failed = true;
+              return failPushRequest(req, res, { status: 503 });
+            }
+          }
+          if (stage === "blob status") {
+            statusRequests++;
+            handleStatus(req, res, details, regUrl);
+            return true;
+          }
+        },
+      });
+      regUrl = reg.url;
+      subtest.after(reg.close);
+      const pushed = await pushFixture(work, reg.url, { chunkBytes: 4, token: "ghs_secret_status_token" });
+      assert.equal(statusRequests, expectedStatusRequests);
+      assert.deepEqual([...new Set(sessions)], ["u2", "u3"]);
+      assert.deepEqual(pushed.retryCounts, { "oci-upload": 2 });
+      assert.equal(reg.blobs.get(sha("hello, registry")).toString(), "hello, registry");
+      assert.deepEqual(foreign.requests, []);
+    });
+  }
+});
+
+test("OCI resumes the same session when a same-origin 303 status redirect yields 204 and Range", async (t) => {
+  const work = pushWorkspace(t, "hello, registry");
+  const pkg = packageName(where.repository);
+  for (const [label, redirectTarget, resumedLocation] of [
+    ["absolute path", (id) => `/v2/${pkg}/blobs/uploads/${id}?status=1`, (id) => `/v2/${pkg}/blobs/uploads/${id}?resumed=1`],
+    ["relative path", (id) => `${id}?status=1`, (id) => `${id}?resumed=1`],
+  ]) {
+    await t.test(label, async (subtest) => {
+      let failed = false;
+      let statusRequests = 0;
+      const sessions = new Set();
+      const ranges = [];
+      const reg = await startOciRegistry({
+        onPushRequest(stage, req, res, details) {
+          if (stage === "blob chunk") {
+            sessions.add(details.id);
+            ranges.push(details.contentRange);
+            if (!failed && details.contentRange === "4-7") {
+              failed = true;
+              details.chunks.push(details.body.subarray(0, 2));
+              return failPushRequest(req, res, "disconnect");
+            }
+            if (ranges.length === 3) assert.match(req.url, /resumed=1/);
+          }
+          if (stage === "blob status") {
+            statusRequests++;
+            if (!req.url.includes("status=1")) {
+              res.writeHead(303, { Location: redirectTarget(details.id) });
+              res.end();
+              return true;
+            }
+            assert.match(req.headers.authorization ?? "", /^Bearer bearer-/);
+            res.writeHead(204, { Location: resumedLocation(details.id), Range: "0-5" });
+            res.end();
+            return true;
+          }
+        },
+      });
+      subtest.after(reg.close);
+      const pushed = await pushFixture(work, reg.url, { chunkBytes: 4 });
+      assert.equal(statusRequests, 2);
+      assert.deepEqual([...sessions], ["u2"]);
+      assert.equal(ranges[2], "6-9");
+      assert.deepEqual(pushed.retryCounts, { "oci-upload": 1 });
+      assert.equal(reg.blobs.get(sha("hello, registry")).toString(), "hello, registry");
+    });
+  }
+});
+
+test("OCI refuses unsafe same-origin 303 targets, rate-limited 303, and PATCH 303 or 405 without restarting", async (t) => {
+  const work = pushWorkspace(t, "hello, registry");
+  const pkg = packageName(where.repository);
+
+  for (const [label, statusHandler, message, expectedStatusRequests] of [
+    [
+      "same-origin 303 to 204 with foreign Location",
+      twoHopStatus(pkg, "status", 204, { Range: "0-3", Location: "https://example.com/session" }),
+      /credentials cannot leave/, 2,
+    ],
+    [
+      "same-origin 303 to 204 with invalid Range",
+      twoHopStatus(pkg, "status", 204, (details) => ({ Range: "0-2", Location: `/v2/${pkg}/blobs/uploads/${details.id}?resumed=1` })),
+      /unexpected range/, 2,
+    ],
+    ["same-origin 303 to 403", twoHopStatus(pkg, "status", 403), /refused push access/, 2],
+    [
+      "303 with Retry-After",
+      (_req, res, details) => {
+        res.writeHead(303, { Location: `/v2/${pkg}/blobs/uploads/${details.id}?status=1`, "Retry-After": "60" });
+        res.end();
+      },
+      /HTTP 303/, 1,
+    ],
+    [
+      "303 with exhausted rate limit",
+      (_req, res, details) => {
+        res.writeHead(303, { Location: `/v2/${pkg}/blobs/uploads/${details.id}?status=1`, "x-ratelimit-remaining": "0" });
+        res.end();
+      },
+      /HTTP 303/, 1,
+    ],
+  ]) {
+    await t.test(label, async (subtest) => {
+      let statusRequests = 0;
+      const sessions = new Set();
+      const reg = await startOciRegistry({
+        onPushRequest(stage, req, res, details) {
+          if (stage === "blob chunk") {
+            sessions.add(details.id);
+            if (details.contentRange === "4-7") return failPushRequest(req, res, { status: 503 });
+          }
+          if (stage === "blob status") {
+            statusRequests++;
+            statusHandler(req, res, details);
+            return true;
+          }
+        },
+      });
+      subtest.after(reg.close);
+      await assert.rejects(pushFixture(work, reg.url, { chunkBytes: 4 }), message);
+      assert.equal(statusRequests, expectedStatusRequests);
+      assert.deepEqual([...sessions], ["u2"]);
+    });
+  }
+
+  for (const status of [303, 405]) {
+    await t.test(`PATCH HTTP ${status}`, async (subtest) => {
+      const sessions = new Set();
+      const reg = await startOciRegistry({
+        onPushRequest(stage, req, res, details) {
+          if (stage === "blob chunk") {
+            sessions.add(details.id);
+            if (details.contentRange === "4-7") return failPushRequest(req, res, { status });
+          }
+        },
+      });
+      subtest.after(reg.close);
+      const retryCounts = {};
+      await assert.rejects(pushFixture(work, reg.url, { chunkBytes: 4, retryCounts }), new RegExp(`HTTP ${status}`));
+      assert.deepEqual([...sessions], ["u2"]);
+      assert.deepEqual(retryCounts, {});
+    });
+  }
+});
+
+test("OCI stops cleanly at the bounded retry limit on persistent 303 status recovery", async (t) => {
+  const work = pushWorkspace(t, "hello, registry");
+  const pkg = packageName(where.repository);
+  const secretToken = "ghs_secret_persistent_303_token";
+  const foreign = await startForeignStatusServer(t);
+
+  for (const [label, chunkStatus, locationFor, expectedStatusRequests, message, upstreamReason] of [
+    [
+      "persistent PATCH 503 and cross-origin 303",
+      () => 503,
+      () => `${foreign.url}/status`,
+      1, /HTTP 503/, "ghcr-5xx",
+    ],
+    [
+      "exhausted directly on cross-origin 303",
+      (id) => (id === "u2" ? 416 : 503),
+      () => `${foreign.url}/status`,
+      1, /GHCR blob upload status failed with HTTP 303\./, undefined,
+    ],
+    [
+      "exhausted directly on same-origin 303 loop",
+      (id) => (id === "u2" ? 416 : 503),
+      (id, count) => `/v2/${pkg}/blobs/uploads/${id}?hop=${count}`,
+      2, /GHCR blob upload status failed with HTTP 303\./, undefined,
+    ],
+  ]) {
+    await t.test(label, async (subtest) => {
+      const sessions = [];
+      let statusRequests = 0;
+      const reg = await startOciRegistry({
+        onPushRequest(stage, req, res, details) {
+          if (stage === "blob chunk") {
+            sessions.push(details.id);
+            if (details.contentRange === "4-7") return failPushRequest(req, res, { status: chunkStatus(details.id) });
+          }
+          if (stage === "blob status") {
+            statusRequests++;
+            return failPushRequest(req, res, {
+              status: 303,
+              headers: { Location: locationFor(details.id, statusRequests) },
+            });
+          }
+        },
+      });
+      subtest.after(reg.close);
+      const retryCounts = {};
+      await assert.rejects(
+        pushFixture(work, reg.url, { chunkBytes: 4, token: secretToken, retryCounts }),
+        (error) => {
+          assert.match(error.message, message);
+          assert.equal(error.upstreamReason, upstreamReason);
+          assert.doesNotMatch(error.message, new RegExp(secretToken));
+          return true;
+        },
+      );
+      assert.deepEqual([...new Set(sessions)], ["u2", "u3"]);
+      assert.equal(statusRequests, expectedStatusRequests);
+      assert.deepEqual(retryCounts, { "oci-upload": 2 });
+      assert.deepEqual(foreign.requests, []);
+    });
+  }
+});
+
 test("OCI recovery refuses invalid ranges, foreign locations, and permanent errors without restarting", async (t) => {
   const work = pushWorkspace(t, "hello, registry");
   for (const [range, location, status, message] of [
