@@ -699,20 +699,27 @@ Pass the auth token as a secret; it stays in the CLI environment. Set `url` for 
 self-hosted Sentry server. Callers own event gating and token permissions.
 
 Set `release` to the exact value the SDK reports, not necessarily a Git tag.
-The default commit mode associates the caller's repository and SHA. Override
-`commit-repository` and `commit-sha` if needed, or select `auto`, `local` or `none`.
-Auto and local require a checkout with the relevant Git history.
+The default `commit-mode: auto` detects commits with `--ignore-missing`.
+Use `commit` to associate an explicit repository and SHA (defaulting to the caller's
+repository and SHA), `local` for local history, or `none` to skip association.
+Auto and local require a checkout with the relevant Git history. All relative upload
+paths and Git detection use the workspace root unless `working-directory` selects
+a different directory, for example a checked-out submodule.
 
 | Build output | Input |
 | --- | --- |
 | Web bundles and maps | `sourcemaps` (injects debug IDs, then uploads) |
 | Rust binaries, iOS dSYMs, Android ELF | `debug-files` |
-| Android R8 mappings | `proguard` (UUID properties in `RUNNER_TEMP/proguard-uuids.properties`) |
+| Android R8 mappings | `proguard` (UUID properties path returned as `proguard-uuids-path`) |
 | Dart obfuscation mapping and debug file | `dart-symbol-maps` (`MAPPING=DEBUG_FILE` per line) |
 
 Paths are newline-separated. Build web sourcemaps without another uploader, and
 publish the injected bundles while excluding the maps from public deployment.
-`dist` should match the SDK distribution; `sourcemaps-dist` overrides it for web uploads.
+For bundles that already contain debug IDs and must not be rewritten, set
+`sourcemaps-no-rewrite: true` to skip injection and pass `--no-rewrite` to upload.
+`dist` applies only to sourcemap uploads and should match the SDK distribution;
+`sourcemaps-dist` overrides it. Dart uploads report `dart-symbol-maps-uploaded=true`
+only if every requested pair succeeds.
 The action creates or reuses the release, associates commits, uploads artifacts, then
 finalizes. Enable `deploy: true` only after an actual deployment and supply `environment`.
 

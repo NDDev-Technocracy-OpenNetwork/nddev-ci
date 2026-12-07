@@ -7,6 +7,10 @@ jobs:
   sentry:
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       # Build the exact SDK release and its symbols before this step.
       - name: Sentry release and symbols
         uses: NDDev-Technocracy-OpenNetwork/nddev-ci/actions/sentry-release@RELEASE_COMMIT # RELEASE_VERSION
@@ -20,6 +24,8 @@ jobs:
           tool-pins: >-
             {"sentry-cli":{"version":"3.8.2","sha256":{"x64":"c958865f9d4000183509ea21b1f04925d5390de6d8d87386b9e69f2b305070c3"}}}
           environment: production
+          # working-directory: packages/service
+          # sourcemaps-no-rewrite: true # pre-injected maps
           # debug-files: target/release
           # sourcemaps: dist
           # proguard: build/mapping.txt

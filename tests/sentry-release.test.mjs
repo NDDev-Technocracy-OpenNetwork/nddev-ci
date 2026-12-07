@@ -39,7 +39,8 @@ test("disabled and missing identity combinations are no-op before any validation
 test("commit modes use exact argv vectors", () => {
   const commits = ["releases", "set-commits", identity.INPUT_RELEASE];
   const cases = [
-    ["", {}, [...commits, "--commit", `example/repository@${identity.GITHUB_SHA}`]],
+    ["", {}, [...commits, "--auto", "--ignore-missing"]],
+    ["commit", {}, [...commits, "--commit", `example/repository@${identity.GITHUB_SHA}`]],
     ["commit", {"INPUT_COMMIT-REPOSITORY": "other/repo", "INPUT_COMMIT-SHA": "ref"}, [...commits, "--commit", "other/repo@ref"]],
     ["auto", {}, [...commits, "--auto", "--ignore-missing"]],
     ["local", {}, [...commits, "--local"]],
@@ -90,6 +91,10 @@ test("optional arguments and release operations can be omitted", () => {
   assert.deepEqual(args(plan(inputs)), expected);
   expected[1].splice(4, 0, "--dist", "override");
   assert.deepEqual(args(plan({...inputs, INPUT_DIST: "default", "INPUT_SOURCEMAPS-DIST": "override"})), expected);
+  assert.deepEqual(args(plan({...inputs, "INPUT_SOURCEMAPS-NO-REWRITE": "true"})), [
+    ["sourcemaps", "upload", "--release", identity.INPUT_RELEASE, "--no-rewrite", "--validate", "--wait", "dist"],
+    expected[2],
+  ]);
   assert.throws(() => plan({INPUT_DEPLOY: "true"}), /environment/);
   assert.throws(() => plan({"INPUT_DART-SYMBOL-MAPS": "missing separator"}), /pairs/);
   assert.throws(() => plan({"INPUT_DEBUG-FILES": "--help"}), /argument/);
@@ -115,10 +120,38 @@ test("existing releases continue; optional failures warn without claiming succes
   };
   executeReleasePlan(steps, {invoke, required: false, warn: (message) => warnings.push(message), outputs});
   assert.deepEqual(calls.map((a) => a[1]), ["new", "info", "set-commits", "upload"]);
-  assert.deepEqual(outputs, {});
+  assert.deepEqual(outputs, {commits: "false", "debug-files": "false"});
   assert.equal(warnings.length, 2);
   assert.throws(() => executeReleasePlan(steps, {invoke, outputs: {}}), /commits operation failed/);
   assert.throws(() => executeReleasePlan(steps, {invoke: () => false, outputs: {}}), /created operation failed/);
+});
+
+test("Dart output reflects every pair and Proguard output reports only a successful path", () => {
+  const temp = path.resolve("runner temporary");
+  const steps = plan({
+    "INPUT_CREATE-RELEASE": "false", INPUT_PROGUARD: "mapping.txt",
+    "INPUT_DART-SYMBOL-MAPS": "one=one.debug\ntwo=two.debug\nthree=three.debug",
+    RUNNER_TEMP: temp,
+  });
+  const outputs = {};
+  const calls = [];
+  executeReleasePlan(steps, {
+    invoke: (argv) => { calls.push(argv); return argv[2] !== "two"; },
+    required: false, outputs,
+  });
+  assert.equal(outputs["proguard-uuids-path"], path.join(temp, "proguard-uuids.properties"));
+  assert.equal(outputs["dart-symbol-maps-uploaded"], "false");
+  assert.equal(outputs.finalized, undefined);
+  assert.equal(calls.length, 4);
+  const success = {};
+  executeReleasePlan(steps, {invoke: () => true, outputs: success});
+  assert.equal(success["dart-symbol-maps-uploaded"], "true");
+  assert.equal(success.finalized, "true");
+  const failed = {};
+  executeReleasePlan(steps, {invoke: (argv) => argv[0] !== "upload-proguard", required: false, outputs: failed});
+  assert.equal(failed.proguard, "false");
+  assert.equal(failed["proguard-uuids-path"], undefined);
+  assert.equal(failed["dart-symbol-maps-uploaded"], "true");
 });
 
 test("bare release tags and cross-platform assets are derived from exact tool pins", () => {

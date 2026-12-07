@@ -51,9 +51,9 @@ async function prepareTool(environment, clean, managed, directory) {
   return { binary, version: pin.version };
 }
 
-function command(binary, args, environment) {
+function command(binary, args, environment, cwd) {
   return spawnSync(binary, args, {
-    env: environment, encoding: "utf8", windowsHide: true,
+    cwd, env: environment, encoding: "utf8", windowsHide: true,
     maxBuffer: 8 * 1024 * 1024,
   });
 }
@@ -63,7 +63,7 @@ function escapeAnnotation(value) {
 }
 
 export async function runSentryRelease(environment = process.env, { prepare = prepareTool, invoke = command } = {}) {
-  const outputs = { skipped: "false", release: "", version: "",
+  const outputs = { skipped: "false", release: "", version: "", "proguard-uuids-path": "",
     ...Object.fromEntries(outputNames.map((name) => [name, "false"])) };
   let directory, status = 0;
   try {
@@ -76,6 +76,7 @@ export async function runSentryRelease(environment = process.env, { prepare = pr
     const token = sentryInput(environment, "auth-token");
     console.log(`::add-mask::${escapeAnnotation(token)}`);
     const steps = releasePlan(environment);
+    const cwd = path.resolve(environment.GITHUB_WORKSPACE || process.cwd(), sentryInput(environment, "working-directory"));
     outputs.release = sentryInput(environment, "release");
     const managed = managedRunner(environment.RUNNER_ENVIRONMENT, sentryInput(environment, "managed"));
     if (!managed) {
@@ -87,14 +88,14 @@ export async function runSentryRelease(environment = process.env, { prepare = pr
     clean.SENTRY_DISABLE_UPDATE_CHECK = "1";
     clean.SENTRY_LOG_LEVEL = "error";
     const { binary, version } = await prepare(environment, clean, managed, directory);
-    const probe = invoke(binary, ["--version"], clean);
+    const probe = invoke(binary, ["--version"], clean, cwd);
     if (probe.error || probe.status !== 0 || probe.stdout?.trim() !== `${tool} ${version}`)
       throw new ActionError("Sentry CLI version differs from its pin.");
     outputs.version = version;
     const child = releaseEnvironment(environment);
     executeReleasePlan(steps, {
       invoke: (args) => {
-        const result = invoke(binary, args, child);
+        const result = invoke(binary, args, child, cwd);
         return !result.error && result.status === 0;
       },
       required: sentryInput(environment, "required", "true") !== "false",

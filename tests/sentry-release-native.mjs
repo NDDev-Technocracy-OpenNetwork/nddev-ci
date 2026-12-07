@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,13 +10,15 @@ const action = fileURLToPath(new URL("../actions/sentry-release/run.mjs", import
 const version = "3.8.2";
 const token = "fixture-secret";
 const fake = `
-import { appendFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
-appendFileSync(process.env.CALLS, JSON.stringify({args, token: process.env.SENTRY_AUTH_TOKEN, url: process.env.SENTRY_URL, dsn: process.env.SENTRY_DSN, input: process.env["INPUT_AUTH-TOKEN"]}) + "\\n");
+appendFileSync(process.env.CALLS, JSON.stringify({args, cwd: process.cwd(), token: process.env.SENTRY_AUTH_TOKEN, url: process.env.SENTRY_URL, dsn: process.env.SENTRY_DSN, input: process.env["INPUT_AUTH-TOKEN"]}) + "\\n");
 if (args[0] === "--version") console.log("sentry-cli " + (process.env.FAKE_VERSION || "${version}"));
 else if ((process.env.FAIL || "").split(",").includes(args.slice(0, 2).join(" "))) {
   console.error(process.env.SENTRY_AUTH_TOKEN);
   process.exitCode = 1;
+} else if (args[0] === "upload-proguard") {
+  writeFileSync(args[args.indexOf("--write-properties") + 1], "uuid=fixture\\n");
 }
 `;
 
@@ -27,7 +29,10 @@ test("offline subprocess qualification of the Sentry release action", (t) => {
   const calls = path.join(root, "calls");
   const output = path.join(root, "output");
   const cache = path.join(root, "cache");
+  const workspace = path.join(root, "workspace");
+  const subdir = path.join(workspace, "service package");
   mkdirSync(cache);
+  mkdirSync(subdir, {recursive: true});
   writeFileSync(stub, fake);
   const runner = path.join(root, "runner.mjs");
   // The same Node stub runs natively on all platforms without a command shell.
@@ -44,7 +49,7 @@ import { spawnSync } from "node:child_process";
 import { runSentryRelease } from ${JSON.stringify(new URL("../actions/sentry-release/run.mjs", import.meta.url).href)};
 process.exitCode = await runSentryRelease(process.env, {
   prepare: async () => ({binary: ${JSON.stringify(stub)}, version: "${version}"}),
-  invoke: (binary, args, env) => spawnSync(process.execPath, [binary, ...args], {env, encoding: "utf8"}),
+  invoke: (binary, args, env, cwd) => spawnSync(process.execPath, [binary, ...args], {env, cwd, encoding: "utf8"}),
 });
 `);
   const registry = path.join(root, "registry.json");
@@ -58,7 +63,7 @@ process.exitCode = await runSentryRelease(process.env, {
     NDDEV_CI_REGISTRY_SNAPSHOT: registry, GITHUB_OUTPUT: output, CALLS: calls,
     INPUT_ORG: "example-org", INPUT_PROJECT: "example-project", "INPUT_AUTH-TOKEN": token,
     INPUT_RELEASE: "service@build", INPUT_URL: "https://example.com", SENTRY_DSN: "ignored",
-    GITHUB_REPOSITORY: "example/repo", GITHUB_SHA: "a".repeat(40),
+    GITHUB_WORKSPACE: workspace, GITHUB_REPOSITORY: "example/repo", GITHUB_SHA: "a".repeat(40),
     INPUT_SOURCEMAPS: "dist with spaces", "INPUT_DEBUG-FILES": "binary",
     INPUT_PROGUARD: "mapping.txt", "INPUT_DART-SYMBOL-MAPS": "map=debug",
     INPUT_DEPLOY: "true", INPUT_ENVIRONMENT: "production",
@@ -91,7 +96,29 @@ process.exitCode = await runSentryRelease(process.env, {
   assert.equal(normal.result.status, 0, normal.log);
   assert.deepEqual(names(normal.records), expected);
   assert.deepEqual(normal.outputs, {skipped: "false", release: "service@build", version,
-    created: "true", commits: "true", "debug-files": "true", sourcemaps: "true", proguard: "true", finalized: "true", deployed: "true"});
+    created: "true", commits: "true", "debug-files": "true", sourcemaps: "true", proguard: "true",
+    "proguard-uuids-path": path.join(root, "proguard-uuids.properties"), "dart-symbol-maps-uploaded": "true",
+    finalized: "true", deployed: "true"});
+  assert.equal(readFileSync(normal.outputs["proguard-uuids-path"], "utf8"), "uuid=fixture\n");
+  const commits = normal.records.find((r) => r.args[1] === "set-commits");
+  assert.deepEqual(commits.args, ["releases", "set-commits", "service@build", "--auto", "--ignore-missing"]);
+  assert.equal(realpathSync(commits.cwd), realpathSync(workspace));
+  const preinjected = run({"INPUT_WORKING-DIRECTORY": "service package", "INPUT_COMMIT-MODE": "local",
+    "INPUT_SOURCEMAPS-NO-REWRITE": "true", INPUT_PROGUARD: "", "INPUT_DART-SYMBOL-MAPS": ""});
+  assert.equal(preinjected.result.status, 0);
+  assert.deepEqual(names(preinjected.records), expected.filter((name) =>
+    !["sourcemaps inject", "upload-proguard --require-one", "dart-symbol-map upload"].includes(name)));
+  const upload = preinjected.records.find((r) => r.args[0] === "sourcemaps");
+  assert.ok(upload.args.includes("--no-rewrite"));
+  for (const record of preinjected.records.filter((r) => r.args[0] !== "--version"))
+    assert.equal(realpathSync(record.cwd), realpathSync(subdir));
+  assert.equal(preinjected.outputs["proguard-uuids-path"], "");
+  assert.equal(preinjected.outputs["dart-symbol-maps-uploaded"], "false");
+  const partial = run({FAIL: "dart-symbol-map upload,upload-proguard --require-one", INPUT_REQUIRED: "false"});
+  assert.equal(partial.result.status, 0);
+  assert.equal(partial.outputs["proguard-uuids-path"], "");
+  assert.equal(partial.outputs["dart-symbol-maps-uploaded"], "false");
+  assert.equal(partial.outputs.finalized, "false");
   const existing = run({FAIL: "releases new"});
   assert.equal(existing.result.status, 0);
   assert.equal(existing.outputs.created, "false");
@@ -111,6 +138,8 @@ process.exitCode = await runSentryRelease(process.env, {
     const skipped = run({...extra, NDDEV_CI_REGISTRY_SNAPSHOT: "invalid"});
     assert.equal(skipped.result.status, 0);
     assert.equal(skipped.outputs.skipped, "true");
+    assert.equal(skipped.outputs["proguard-uuids-path"], "");
+    assert.equal(skipped.outputs["dart-symbol-maps-uploaded"], "false");
     assert.deepEqual(skipped.records, []);
     assert.match(skipped.log, /^::notice::[^\n]+\n$/);
   }

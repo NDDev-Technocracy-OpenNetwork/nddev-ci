@@ -20,20 +20,23 @@ inputs:
     description: 'Exact release identity reported by the SDK.'
     default: ''
   dist:
-    description: 'Optional release distribution.'
+    description: 'Optional distribution for sourcemap uploads.'
     default: ''
   environment:
     description: 'Sentry deployment environment.'
     default: ''
   commit-mode:
     description: 'Commit association mode (commit, auto, local or none).'
-    default: 'commit'
+    default: 'auto'
   commit-repository:
     description: 'Repository name registered in Sentry.'
     default: ${{ github.repository }}
   commit-sha:
     description: 'Commit to associate with the release.'
     default: ${{ github.sha }}
+  working-directory:
+    description: 'CLI working directory; relative paths resolve from the workspace root.'
+    default: ''
   initial-depth:
     description: 'Optional initial commit depth in local mode.'
     default: ''
@@ -52,6 +55,9 @@ inputs:
   sourcemaps-dist:
     description: 'Sourcemap distribution; defaults to dist.'
     default: ''
+  sourcemaps-no-rewrite:
+    description: 'Upload pre-injected sourcemaps without injection or rewriting.'
+    default: 'false'
   proguard:
     description: 'Newline-separated Proguard mapping files.'
     default: ''
@@ -100,9 +106,13 @@ outputs:
   debug-files:
     description: 'Whether native debug file upload succeeded.'
   sourcemaps:
-    description: 'Whether sourcemap injection and upload succeeded.'
+    description: 'Whether sourcemap upload and any requested injection succeeded.'
   proguard:
     description: 'Whether Proguard mapping upload succeeded.'
+  proguard-uuids-path:
+    description: 'Generated Proguard UUID properties path, empty unless upload succeeds.'
+  dart-symbol-maps-uploaded:
+    description: 'Whether all requested Dart symbol maps were uploaded.'
   finalized:
     description: 'Whether the release was finalized.'
   deployed:
