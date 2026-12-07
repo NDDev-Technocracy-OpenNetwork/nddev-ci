@@ -19,6 +19,7 @@ jobs:
       push: true
       arch-tag: true
       hosted-runner: ubuntu-24.04
+  # jscpd:ignore-start -- identical reusable build contract on a second native platform
   arm64:
     # Relative calls keep actionlint checking the reusable workflow inputs.
     uses: ./.github/workflows/image.yml # zizmor: ignore[self-repository]
@@ -30,6 +31,7 @@ jobs:
       push: true
       arch-tag: true
       hosted-runner: ubuntu-24.04-arm
+  # jscpd:ignore-end
   index:
     needs: [amd64, arm64]
     # Relative calls keep actionlint checking the reusable workflow inputs.
