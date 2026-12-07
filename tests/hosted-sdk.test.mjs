@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { runInNewContext } from "node:vm";
 import path from "node:path";
 import { cachePlan as planCache, imageKey, installOsvScanner, javaVersion, main as run, managedPython, managedTools, selections as select, supported, verify as verifySdk } from "../actions/hosted-sdk/run.mjs";
+import { fetchSdkResource } from "../actions/hosted-sdk/archive.mjs";
 import { selectRelease } from "../actions/hosted-sdk/flutter.mjs";
 import { dartArchive, dartDigest } from "../actions/hosted-sdk/dart.mjs";
 import { parseAndroidPackage, parseAndroidSdkSpec, writeAndroidLicenses } from "../actions/hosted-sdk/android.mjs";
@@ -421,6 +422,27 @@ test("Flutter comes from one stable entry of the official manifest with its dige
   assert.throws(() => selectRelease({base_url: origin, releases: [entry({archive: "../x.zip"})]}, "3.47.9", "darwin", "arm64"), /plain archive/);
   assert.throws(() => selectRelease({base_url: origin, releases: [entry({}), entry({})]}, "3.47.9", "darwin", "arm64"), /no single/);
   assert.throws(() => selectRelease(document, "3.47.9", "freebsd", "x64"), /no SDK/);
+});
+
+test("SDK source requests retry known transient connection failures and report permanent errors", async (t) => {
+  const url = "https://example.test/sdk.json";
+  const response = new Response("{}");
+  const failure = (code) => new TypeError("fetch failed", { cause: { code } });
+  let requests = 0;
+  const fetch = t.mock.method(globalThis, "fetch", async () => {
+    if (++requests === 1) throw failure("UND_ERR_CONNECT_TIMEOUT");
+    return response;
+  });
+  assert.equal(await fetchSdkResource(url, "Flutter release manifest", 60000), response);
+  assert.equal(fetch.mock.callCount(), 2);
+  for (const call of fetch.mock.calls) {
+    assert.equal(call.arguments[0], url);
+    assert.equal(call.arguments[1].redirect, "error");
+  }
+  fetch.mock.resetCalls();
+  fetch.mock.mockImplementation(async () => { throw failure("CERT_HAS_EXPIRED"); });
+  await assert.rejects(fetchSdkResource(url, "Flutter release manifest", 60000), /Flutter release manifest request failed \(CERT_HAS_EXPIRED\)/);
+  assert.equal(fetch.mock.callCount(), 1);
 });
 
 test("the image key comes from ImageOS or from the system's own release", () => {
