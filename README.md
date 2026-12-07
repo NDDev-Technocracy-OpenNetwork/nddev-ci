@@ -973,22 +973,24 @@ calls. Both forms come from `lib/renovate-sdk.mjs`; edit that definition and run
 repository settings and managers, and refuses duplicate ownership of the SDK block.
 The self block has no dependency on another release of this repository.
 
-Both SDK managers set `yamlMaxAliasCount: 0`. A file containing any YAML alias is
-excluded from SDK extraction, even when the alias is outside the matched input.
-Renovate reports the skipped file with a warning; literal files remain supported.
+SDK extraction expects literal YAML without anchors or aliases. Stock Renovate does
+not offer an alias refusal setting for the custom JSONata manager. The library's
+offline `just check` rejects YAML anchors and aliases in its workflows, actions
+and examples using Ruby's Psych syntax parser. Consumers of the preset must keep
+their SDK input files free of anchors and aliases as well; the preset itself
+does not enforce that rule.
 
 The required Linux check runs native Renovate qualification through its existing
 isolated hosted job Docker provider. `tests/renovate-sdk-native.mjs` binds the
-qualified temporary OCI image to its source, immutable manifest and executed image
-configuration. The image is retained in its public container registry and imported
-without rebuilding the engine. Missing registry access or a changed image refuses
-the check instead of selecting another runtime.
+upstream Renovate image to its immutable OCI index, Linux amd64 manifest and
+configuration. Missing registry access or a changed image refuses the check
+instead of selecting another runtime.
 
-Qualification resolves the public preset at the exact checked Git revision before
-testing extraction and actual replacements. Both shared-alias ownership directions
-must refuse extraction before updates and report the skipped file. The container
-receives only public fixture/configuration files and the hosted job's short-lived
-public-read token; no host credential, private source or Docker socket is mounted.
+Qualification resolves the public preset at the exact checked Git revision,
+validates both generated configurations and tests literal extraction and
+replacement. The container receives only public fixture/configuration files and
+the hosted job's short-lived public-read token; no host credential, private
+source or Docker socket is mounted.
 Docker-dependent qualification stays separate from the offline `just check`.
 
 ## Developing the library
