@@ -201,9 +201,10 @@ test("managed Node selects and verifies only the exact native tool-cache entry",
     renameSync(selectedNode, path.join(wrongArchBin, "node"));
     const refusal = {...managed, PATH: wrongArchBin, GITHUB_PATH: path.join(root, "refused-path"),
       GITHUB_OUTPUT: path.join(root, "refused-output")};
-    assert.throws(() => main("verify", refusal), /selected node executable/);
+    const expectedMessage = `The selected node executable ${JSON.stringify(selectedNode)} (managed runner) does not provide version ${requested}; measured: `;
+    assert.throws(() => main("verify", refusal), {message: expectedMessage + "spawn error ENOENT."});
     copyFileSync(defaultNode, selectedNode);
-    assert.throws(() => main("verify", refusal), /selected node executable/);
+    assert.throws(() => main("verify", refusal), {message: expectedMessage + '"0.0.0".'});
     assert.equal(existsSync(refusal.GITHUB_PATH), false);
     assert.equal(existsSync(refusal.GITHUB_OUTPUT), false);
   } finally { rmSync(root, {recursive: true, force: true}); }
@@ -222,8 +223,10 @@ test("an explicitly selected external provider can prepare SDKs despite self-hos
 test("declared tools are measured before the project runs", () => {
   const environment = {...process.env, ...hosted, SDK_TOOLS: `node@${process.versions.node}`};
   assert.deepEqual(verify(environment).tools, {node: process.versions.node});
-  assert.throws(() => verify({...environment, SDK_TOOLS: "node@0.0.0"}), /selected node/);
-  assert.throws(() => verify({...environment, SDK_TOOLS: "missing-ci-tool@1.0.0"}), /selected missing-ci-tool/);
+  assert.throws(() => verify({...environment, SDK_TOOLS: "node@0.0.0"}), /selected node.*hosted runner.*measured:/);
+  assert.throws(() => verify({...environment, SDK_TOOLS: "missing-ci-tool@1.0.0"}), {
+    message: 'The selected missing-ci-tool executable "missing-ci-tool" (hosted runner) does not provide version 1.0.0; measured: spawn error ENOENT.',
+  });
 });
 
 test("a managed runner puts the declared line of a tool first when two lines stand side by side", {skip: process.platform === "win32"}, () => {
@@ -248,7 +251,9 @@ test("a managed runner puts the declared line of a tool first when two lines sta
     main("verify", {...managed, SDK_TOOLS: "fixture-ci-tool@1.1.0"});
     assert.equal(readFileSync(managed.GITHUB_PATH, "utf8"), newer + "\n");
     assert.deepEqual(managedTools({...managed, SDK_TOOLS: "fixture-ci-tool@2.0.0"}), []);
-    assert.throws(() => verify({...managed, SDK_TOOLS: "fixture-ci-tool@2.0.0"}), /selected fixture-ci-tool/);
+    assert.throws(() => verify({...managed, SDK_TOOLS: "fixture-ci-tool@2.0.0"}), {
+      message: 'The selected fixture-ci-tool executable "fixture-ci-tool" (managed runner) does not provide version 2.0.0; measured: "1.0.0".',
+    });
     assert.deepEqual(managedTools({...managed, ...hosted, SDK_TOOLS: "fixture-ci-tool@1.1.0"}), []);
     assert.throws(() => managedTools({...managed, RUNNER_TOOL_CACHE: "relative", SDK_TOOLS: "fixture-ci-tool@1.1.0"}), /RUNNER_TOOL_CACHE/);
   } finally { rmSync(root, {recursive: true, force: true}); }
@@ -284,10 +289,13 @@ test("a managed runner selects the declared Bun line when two lines stand side b
 test("the actual executable is measured and a mismatched version refuses a receipt", () => {
   const environment = {...process.env, ...hosted, SDK_NODE_VERSION: process.versions.node};
   const receipt = verify(environment);
-  assert.deepEqual(receipt.versions, {node: process.versions.node});
-  assert.equal(receipt.platform, process.platform);
-  assert.equal(receipt.architecture, process.arch);
-  assert.throws(() => verify({...environment, SDK_NODE_VERSION: "0.0.0"}));
+  assert.deepEqual(receipt, {
+    schema_version: 1, platform: process.platform, architecture: process.arch,
+    versions: {node: process.versions.node}, tools: {},
+  });
+  assert.throws(() => verify({...environment, SDK_NODE_VERSION: "0.0.0"}), {
+    message: `The selected node executable "node" (hosted runner) does not provide version 0.0.0; measured: "${process.versions.node}".`,
+  });
   assert.throws(() => verify({...environment, PATH: ""}));
 });
 
@@ -755,6 +763,32 @@ test("managed SDK resolves Temurin JDK, uv arch aliases, Flutter, Dart, Rust too
       assert.equal(receipt.versions.flutter, "3.50.1");
     }
     assert.deepEqual(receipt.tools, {cmake: "4.5.1", maven: "3.10.2", "bats-core": "1.14.0"});
+    const maven = path.join(mavenBin, "mvn");
+    const toolError = 'The selected maven executable "mvn" (managed runner) does not provide version 3.10.2; measured: ';
+    for (const [script, detail] of [
+      ["printf 'Apache Maven 3.10.1\\n'", '"3.10.1"'],
+      ["printf 'Apache Maven 3.10.2\\n'; exit 7", "exit status 7"],
+      ["printf 'unknown version\\n'", "missing"],
+      ["kill -TERM $$", "signal SIGTERM"],
+    ]) {
+      writeFileSync(maven, "#!/bin/sh\n" + script + "\n");
+      assert.throws(() => verify(env), {message: toolError + detail + "."});
+    }
+    rmSync(maven);
+    assert.throws(() => verify(env), {message: toolError + "spawn error ENOENT."});
+
+    if (env.SDK_FLUTTER_VERSION) {
+      const flutter = path.join(flutterHome, "bin", "flutter");
+      const runtimeError = `The selected flutter executable ${JSON.stringify(flutter)} (managed runner) does not provide version 3.50.1; measured: `;
+      for (const [script, detail] of [
+        [`printf '{"frameworkVersion":"3.47.9","dartSdkVersion":"3.14.1 (stable)"}\\n'`, '"3.47.9"'],
+        ["printf 'unparseable\\n'", "missing"],
+        ["exit 8", "exit status 8"],
+      ]) {
+        writeFileSync(flutter, "#!/bin/sh\n" + script + "\n");
+        assert.throws(() => verify(env), {message: runtimeError + detail + "."});
+      }
+    }
 
     const exportedEnv = readFileSync(ghEnv, "utf8");
     assert.match(exportedEnv, new RegExp(`^JAVA_HOME=${jdkHome.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
