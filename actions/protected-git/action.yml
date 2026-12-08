@@ -27,6 +27,9 @@ inputs:
     description: The checked pull request head branch for a merge.
     default: ''
 outputs:
+  state:
+    description: Current when promotion needs no write because the target already includes the checked commit.
+    value: ${{ steps.git.outputs.state }}
   failure-reason:
     description: Short plain reason code when the protected Git write fails.
     value: ${{ steps.git.outputs.failure-reason }}

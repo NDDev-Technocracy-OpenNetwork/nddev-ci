@@ -32,6 +32,7 @@ printf '%s\\n' "$*" >> "$TRACE"
 if [ "$1" = init ]; then mkdir -p -- "\${!#}"; fi
 if [ "$1" = "$STALLED" ]; then sleep 2; fi
 if [ "$1" = fetch ]; then printf '%s\\n' "$GIT_SSH_COMMAND" >> "$TRACE"; fi
+if [ "$1" = merge-base ]; then exit 1; fi
 if [ "$1" = rev-list ] && [ -n "$MISSING" ]; then printf '?%s\\n' "$MISSING"; fi
 if [[ "$*" == *" --stdin "* ]]; then
   cat >> "$TRACE"
@@ -69,7 +70,7 @@ test("the promotion writer fetches and pushes the exact checked ref without forc
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.commands, /-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3/);
   assert.ok(result.commands.includes(`fetch -q --filter=blob:none origin ${sha(1)} +refs/heads/main:refs/remotes/origin/main\n`));
-  assert.ok(result.commands.includes(`push -q origin ${sha(1)}:refs/heads/main\n`));
+  assert.ok(result.commands.includes(`push --porcelain origin ${sha(1)}:refs/heads/main\n`));
   assert.doesNotMatch(result.commands, /--stdin/);
 });
 
@@ -114,19 +115,25 @@ test("a successful blob fetch keeps the protected writer on the fast path", linu
   }
 });
 
-test("promotion falls back for blobs reachable only through a merge parent", linuxWriter, (t) => {
-  const directory = mkdtempSync(path.join(tmpdir(), "promotion-partial-clone-"));
+function localWriterRepository(t, prefix, extraEnv = {}) {
+  const directory = mkdtempSync(path.join(tmpdir(), prefix));
   t.after(() => rmSync(directory, {recursive: true, force: true}));
   const source = path.join(directory, "source");
-  // A server can advertise commits while refusing requests for unadvertised objects.
-  const env = {...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "protocol.version", GIT_CONFIG_VALUE_0: "0"};
+  const env = {...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", ...extraEnv};
   const git = (...args) => execFileSync("git", args, {cwd: directory, env, encoding: "utf8"}).trim();
   git("init", "-q", "-b", "main", source);
   const sourceGit = (...args) => git("-C", source, ...args);
   sourceGit("config", "user.name", "Promotion fixture");
   sourceGit("config", "user.email", "fixture@example.invalid");
   sourceGit("config", "uploadpack.allowFilter", "true");
+  return {directory, source, env, sourceGit};
+}
+
+test("promotion falls back for blobs reachable only through a merge parent", linuxWriter, (t) => {
+  // A server can advertise commits while refusing requests for unadvertised objects.
+  const {directory, source, env, sourceGit} = localWriterRepository(t, "promotion-partial-clone-", {
+    GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "protocol.version", GIT_CONFIG_VALUE_0: "0",
+  });
   sourceGit("commit", "-q", "--allow-empty", "-m", "Base");
   sourceGit("switch", "-q", "-c", "scoped");
   writeFileSync(path.join(source, "scoped.txt"), "Only the scoped parent has this file.\n");
@@ -708,8 +715,14 @@ async function assertPromoteBoundary(mode, env, out, expectedSha, onReady) {
     assert.equal(result.sha, expectedSha);
     assert.equal(readFileSync(out, "utf8"), `state=ready\nsha=${expectedSha}\n`);
     onReady(result);
-  } else if (mode === "target-moves") {
-    await assert.rejects(promote(env), /moved during promotion qualification/i);
+  } else if (["target-exact", "target-descendant"].includes(mode)) {
+    const result = await promote(env);
+    assert.equal(result.state, "current");
+    assert.equal(result.sha, null);
+    assert.equal(readFileSync(out, "utf8"), "state=current\nsha=\n");
+    onReady(result);
+  } else if (["target-moves", "target-diverged"].includes(mode)) {
+    await assert.rejects(promote(env), (error) => error instanceof ReleaseError && /moved during promotion qualification/i.test(error.message));
     assert.equal(existsSync(out), false, "moving target blocks emitting ready output");
   } else {
     await assert.rejects(promote(env), /No qualification|replaced|inventories disagree/i);
@@ -909,7 +922,7 @@ test("actions/promote with explicit sha enforces metadata, prerelease and rechec
   const bytes = readFileSync(archive);
   const digest = createHash("sha256").update(bytes).digest("hex");
 
-  for (const mode of ["source-advances", "target-moves", "check-replaced", "recovered", "recovered-replaced",
+  for (const mode of ["source-advances", "target-moves", "target-exact", "target-descendant", "check-replaced", "recovered", "recovered-replaced",
     "recovered-visible", "recovered-visible-replaced", "recovered-visible-job-failed"]) {
     const primary = run(targetCommit);
     const secondary = run(targetCommit, {path: ".github/workflows/portable.yml"});
@@ -972,6 +985,8 @@ test("actions/promote with explicit sha enforces metadata, prerelease and rechec
         artifactFetched = true;
         if (mode === "source-advances") github.state.source = newerCommit;
         if (mode === "target-moves") github.state.target = sha(1);
+        if (mode === "target-exact") github.state.target = targetCommit;
+        if (["target-descendant", "check-replaced"].includes(mode)) github.state.target = newerCommit;
         response.end(bytes);
         return true;
       }
@@ -1071,5 +1086,96 @@ test("actions/promote with explicit sha rechecks single-workflow runs and reject
         assert.equal(primaryReads, 3, "select, qualify and recheck all run for explicit sha");
       });
     }
+  }
+});
+
+for (const [mode, currentTarget] of [
+  ["target-exact", sha(2)],
+  ["target-descendant", sha(4)],
+  ["target-diverged", sha(5)],
+  ["check-replaced", sha(4)],
+]) {
+  test(`promotion recheck with ${mode}`, async (t) => {
+    const candidate = sha(2);
+    const receipt = run(candidate);
+    const github = graphApi({
+      parents: {...chain(4), [sha(5)]: [sha(0)]},
+      source: candidate, target: sha(0), runs: {[candidate]: [receipt]},
+    });
+    let reads = 0;
+    const url = await serveGraph(t, github, (request, response) => {
+      if (!request.url.includes("/workflows/ci.yml/")) return false;
+      if (++reads === 2) github.state.target = currentTarget;
+      if (reads >= 3 && mode === "check-replaced") {
+        response.end(JSON.stringify(runList([{...receipt, run_attempt: 2, conclusion: "failure"}])));
+        return true;
+      }
+      return false;
+    });
+    const dir = mkdtempSync(path.join(tmpdir(), "promotion-ancestry-"));
+    t.after(() => rmSync(dir, {recursive: true, force: true}));
+    const output = path.join(dir, "output");
+    await assertPromoteBoundary(mode, {
+      "INPUT_GITHUB-TOKEN": "fixture", INPUT_SHA: candidate,
+      GITHUB_API_URL: url, GITHUB_REPOSITORY: repository, GITHUB_OUTPUT: output,
+    }, output, candidate, () => assert.equal(reads, 3));
+    assert.equal(reads, 3, "all qualification reads occurred");
+    if (mode.startsWith("target-")) {
+      const compared = github.calls.includes(`/repos/${repository}/compare/${candidate}...${currentTarget}?per_page=1`);
+      assert.equal(compared, currentTarget !== candidate);
+    }
+  });
+}
+
+test("the promotion writer reconciles an already included candidate and only non-fast-forward refusals", linuxWriter, (t) => {
+  const {directory, source, env, sourceGit} = localWriterRepository(t, "promotion-writer-race-");
+  const commit = (name) => { sourceGit("commit", "-q", "--allow-empty", "-m", name); return sourceGit("rev-parse", "HEAD"); };
+  const base = commit("Base");
+  sourceGit("switch", "-q", "-c", "dev");
+  const candidate = commit("Candidate"), descendant = commit("Descendant");
+  sourceGit("switch", "-q", "-c", "other", base);
+  const divergent = commit("Divergent");
+  const realGit = execFileSync("sh", ["-c", "command -v git"], {env, encoding: "utf8"}).trim();
+  const output = path.join(directory, "output"), trace = path.join(directory, "trace");
+  writeFileSync(path.join(directory, "git"), `#!/usr/bin/env bash
+set -euo pipefail
+if [ "$1" = remote ] && [ "$2" = add ]; then
+  exec "$REAL_GIT" remote add origin "$FIXTURE_ORIGIN"
+fi
+if [ "$1" = push ]; then
+  printf 'push\\n' >> "$TRACE"
+  if [ -n "$RACE" ]; then
+    "$REAL_GIT" -C "$SOURCE" update-ref refs/heads/main "$RACE"
+  fi
+  if [ "$FAIL" = true ]; then
+    printf '!\\t%s:refs/heads/main\\t[remote rejected] (hook declined)\\n' "$SHA"
+    exit 1
+  fi
+fi
+exec "$REAL_GIT" "$@"
+`, {mode: 0o700});
+
+  for (const [initial, race, fail, success, attempted] of [
+    [candidate, "", false, true, false],
+    [descendant, "", false, true, false],
+    [base, candidate, false, true, true],
+    [base, descendant, false, true, true],
+    [base, divergent, false, false, true],
+    [base, descendant, true, false, true],
+  ]) {
+    sourceGit("update-ref", "refs/heads/main", initial);
+    writeFileSync(output, "");
+    writeFileSync(trace, "");
+    const result = spawnSync("bash", [writer], {
+      cwd: directory, encoding: "utf8", timeout: 30000,
+      env: {...env, PATH: `${directory}:${env.PATH}`, REAL_GIT: realGit, SOURCE: source,
+        FIXTURE_ORIGIN: pathToFileURL(source).href, RACE: race, FAIL: String(fail), TRACE: trace,
+        OPERATION: "promote", SHA: candidate, TARGET: "main", REPOSITORY: repository,
+        RUNNER_TEMP: directory, KEY: "fixture\n-----END OPENSSH PRIVATE KEY-----", GITHUB_OUTPUT: output},
+    });
+    assert.equal(result.status, success ? 0 : 1, result.stdout + result.stderr);
+    assert.equal(sourceGit("rev-parse", "main"), race || initial);
+    assert.equal(readFileSync(trace, "utf8"), attempted ? "push\n" : "", "no repeated push");
+    assert.equal(readFileSync(output, "utf8"), success ? "state=current\n" : "failure-reason=protected-git-failed\n", result.stdout + result.stderr);
   }
 });
