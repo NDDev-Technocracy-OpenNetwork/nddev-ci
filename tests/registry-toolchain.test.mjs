@@ -28,11 +28,11 @@ function writeSnapshot(dir, toml, commit = "a".repeat(40)) {
 const sampleToml = `
 [technologies.node]
 kind = "toolchain"
-lines = [{ version = "26.13.1", role = "latest" }]
+lines = [{ version = "26.14.0", role = "latest" }]
 
 [technologies.rust]
 kind = "toolchain"
-lines = [{ version = "1.100.0", role = "latest" }]
+lines = [{ version = "1.100.1", role = "latest" }]
 
 [technologies.jdk]
 kind = "toolchain"
@@ -97,8 +97,8 @@ test("toolchain kind resolves latest and validates explicit versions against reg
     const snapshotPath = writeSnapshot(root, sampleToml);
     const snapshot = loadRegistrySnapshot({ NDDEV_CI_REGISTRY_SNAPSHOT: snapshotPath });
 
-    assert.equal(resolveToolchain(snapshot, "node").version, "26.13.1");
-    assert.equal(resolveToolchain(snapshot, "rust").version, "1.100.0");
+    assert.equal(resolveToolchain(snapshot, "node").version, "26.14.0");
+    assert.equal(resolveToolchain(snapshot, "rust").version, "1.100.1");
     assert.equal(resolveToolchain(snapshot, "java").version, "27.0.1.1");
     assert.equal(resolveToolchain(snapshot, "java", "25.0.5.1+2").version, "25.0.5.1+2");
     assert.equal(resolveToolchain(snapshot, "flutter").version, "3.50.1");
@@ -119,7 +119,7 @@ test("toolchain kind resolves latest and validates explicit versions against reg
       SDK_TOOLCHAINS: "node,rust,dotnet,ruby",
       NDDEV_CI_REGISTRY_SNAPSHOT: snapshotPath,
     });
-    assert.deepEqual(resolved.selected, { node: "26.13.1", rust: "1.100.0", dotnet: "11.0.100", ruby: "4.0.10" });
+    assert.deepEqual(resolved.selected, { node: "26.14.0", rust: "1.100.1", dotnet: "11.0.100", ruby: "4.0.10" });
 
     assert.throws(() => resolveSelectionEnvironment({
       SDK_RUNNER_ENVIRONMENT: "self-hosted",
@@ -140,8 +140,8 @@ test("toolchain kind resolves latest and validates explicit versions against reg
       GITHUB_OUTPUT: out,
     });
     const outText = readFileSync(out, "utf8");
-    assert.match(outText, /^node-version=26\.13\.1$/m);
-    assert.match(outText, /^rust-version=1\.100\.0$/m);
+    assert.match(outText, /^node-version=26\.14\.0$/m);
+    assert.match(outText, /^rust-version=1\.100\.1$/m);
     assert.match(outText, /^dotnet-version=11\.0\.100$/m);
     assert.match(outText, /^ruby-version=4\.0\.10$/m);
 

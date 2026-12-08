@@ -2,8 +2,8 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 actionlint_version := "1.7.12"
 actionlint_sha256 := "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
-zizmor_version := "1.32.0"
-zizmor_sha256 := "84a6acb975accc13408786a2bd274b572537ca19c933ebbc13e78f3988562071"
+zizmor_version := "1.33.1"
+zizmor_sha256 := "49eb92a95347e7da58c3123e4d5b297dbb6fe8ecc328e9db68df14c08e25e151"
 shellcheck_version := "0.11.0"
 shellcheck_sha256 := "b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6"
 betterleaks_version := "1.10.1"

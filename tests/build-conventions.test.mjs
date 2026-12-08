@@ -119,7 +119,7 @@ test("prepare exports CARGO_BUILD_WARNINGS=deny only for Rust jobs when unset", 
     writeFileSync(envFile, "");
     const withRustVersion = spawnSync("bash", ["-c", script], {
       cwd: root,
-      env: { ...cleanEnv, RUST_VERSION: "1.100.0" },
+      env: { ...cleanEnv, RUST_VERSION: "1.100.1" },
       encoding: "utf8",
     });
     assert.equal(withRustVersion.status, 0, withRustVersion.stderr);
@@ -138,7 +138,7 @@ test("prepare exports CARGO_BUILD_WARNINGS=deny only for Rust jobs when unset", 
     writeFileSync(envFile, "");
     const preset = spawnSync("bash", ["-c", script], {
       cwd: root,
-      env: { ...cleanEnv, CARGO_BUILD_WARNINGS: "warn", RUST_VERSION: "1.100.0" },
+      env: { ...cleanEnv, CARGO_BUILD_WARNINGS: "warn", RUST_VERSION: "1.100.1" },
       encoding: "utf8",
     });
     assert.equal(preset.status, 0, preset.stderr);
