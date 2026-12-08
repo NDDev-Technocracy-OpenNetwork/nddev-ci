@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: A version the owner chose; empty raises the last number.
+        description: A version the owner chose; empty selects the next automatic release.
         type: string
         default: ''
 
@@ -27,4 +27,5 @@ jobs:
       check-workflow: ci.yml
       artifacts: qualify-merge
       initial-version: 0.6.26
+      minimum-version: 0.7.0
       version: ${{ inputs.version }}
