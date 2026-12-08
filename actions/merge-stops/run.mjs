@@ -468,6 +468,26 @@ function signalProcess(pid, signal) {
   }
 }
 
+function readProcessStat(pid) {
+  return readFileSync(`/proc/${pid}/stat`, "utf8");
+}
+
+function processExists(pid, readStat, observeState) {
+  if (!signalProcess(pid, 0)) return false;
+  if (process.platform !== "linux") return true;
+  let stat;
+  try {
+    stat = readStat(pid);
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ESRCH") return false;
+    throw error;
+  }
+  // The command name may itself contain spaces and closing parentheses.
+  const state = stat.slice(stat.lastIndexOf(")") + 2).charAt(0);
+  if (/^[RSDZTtWXxKPI]$/.test(state)) observeState(state);
+  return state !== "Z";
+}
+
 function signalGroup(pid, signal) {
   return signalProcess(-pid, signal);
 }
@@ -524,7 +544,7 @@ function removeInlineWorktrees(state, environment) {
   }
 }
 
-export async function joinInlineStops(environment = process.env) {
+export async function joinInlineStops(environment = process.env, { readStat = readProcessStat, wait = delay } = {}) {
   const state = environment.MERGE_STOPS_STATE || "";
   if (path.dirname(state) !== environment.RUNNER_TEMP || !path.basename(state).startsWith(statePrefix)) {
     throw new Error("Invalid background merge-stop state.");
@@ -532,6 +552,9 @@ export async function joinInlineStops(environment = process.env) {
   const pid = Number(readFileSync(path.join(state, "pid"), "utf8"));
   if (!Number.isSafeInteger(pid) || pid <= 1) throw new Error("Invalid background merge-stop process.");
   const result = path.join(state, "result");
+  let lastState = "unknown";
+  let groupExisted = false;
+  const observeState = (state) => { lastState = state; };
   let cancelled = environment.MERGE_STOPS_CANCELLED === "true";
   const cancel = () => { cancelled = true; };
   process.on("SIGINT", cancel);
@@ -539,11 +562,12 @@ export async function joinInlineStops(environment = process.env) {
   try {
     try {
       if (!cancelled) writeFileSync(path.join(state, "joined"), "");
-      while (!cancelled && signalProcess(pid, 0)) await delay(100);
+      while (!cancelled && !existsSync(result) && processExists(pid, readStat, observeState)) await wait(100);
     } finally {
       // A descendant may outlive the worker. Do not let it keep the join waiting.
-      if (signalGroup(pid, "SIGTERM")) {
-        for (let i = 0; i < 10 && signalGroup(pid, 0); i++) await delay(100);
+      groupExisted = signalGroup(pid, "SIGTERM");
+      if (groupExisted) {
+        for (let i = 0; i < 10 && signalGroup(pid, 0); i++) await wait(100);
         signalGroup(pid, "SIGKILL");
       }
       if (!existsSync(result)) removeInlineWorktrees(state, environment);
@@ -555,7 +579,9 @@ export async function joinInlineStops(environment = process.env) {
       if (destination && existsSync(source)) appendFileSync(destination, readFileSync(source));
     }
     if (cancelled) return 1;
-    if (!existsSync(result)) throw new Error("Background merge stops exited without a result.");
+    if (!existsSync(result)) {
+      throw new Error(`Background merge stops exited without a result. result=false, last process state=${lastState}, process group existed=${groupExisted}.`);
+    }
     return Number(readFileSync(result, "utf8")) === 0 ? 0 : 1;
   } finally {
     process.off("SIGINT", cancel);

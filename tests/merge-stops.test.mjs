@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -314,11 +314,167 @@ test("joining an exited worker terminates descendants even without a result", li
       const joined = joinInlineStops({ RUNNER_TEMP: root, GITHUB_WORKSPACE: root, MERGE_STOPS_STATE: state });
       if (hasResult) assert.equal(await joined, 0);
       else await assert.rejects(joined, /exited without a result/);
-      assert.deepEqual(calls.slice(0, 2), [[pid, 0], [-pid, "SIGTERM"]]);
+      assert.deepEqual(calls, hasResult
+        ? [[-pid, "SIGTERM"], [-pid, 0], [-pid, "SIGKILL"]]
+        : [[pid, 0], [-pid, "SIGTERM"], [-pid, 0], [-pid, "SIGKILL"]]);
       assert.equal(groupAlive, false);
       assert.equal(existsSync(state), false);
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+async function withBackgroundJoin(mock, run) {
+  const root = mkdtempSync(path.join(tmpdir(), "background-join-"));
+  try {
+    const state = mkdtempSync(path.join(root, "nddev-inline-stops-"));
+    const pid = 12345;
+    writeFileSync(path.join(state, "pid"), String(pid));
+    const env = {
+      ...process.env,
+      RUNNER_TEMP: root, GITHUB_WORKSPACE: root, MERGE_STOPS_STATE: state,
+      GITHUB_OUTPUT: path.join(root, "output"), GITHUB_STEP_SUMMARY: path.join(root, "summary"),
+    };
+    const calls = [];
+    let groupAlive = true;
+    let workerProbes = 0;
+    mock.method(process, "kill", (target, signal) => {
+      calls.push([target, signal]);
+      if (target === pid && signal === 0) {
+        assert.ok(++workerProbes <= 3, "Unexpected repeated worker probe.");
+        return true;
+      }
+      assert.equal(target, -pid);
+      if (signal === "SIGTERM" && groupAlive) {
+        groupAlive = false;
+        return true;
+      }
+      if (groupAlive) return true;
+      throw Object.assign(new Error("No such process"), { code: "ESRCH" });
+    });
+    const write = (name, content) => writeFileSync(path.join(state, name), content);
+    const join = (options) => joinInlineStops(env, options);
+    await run({ root, state, pid, env, calls, write, join });
+    assert.equal(existsSync(state), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("a published result completes the join even when the worker PID is still present", linuxBackground, async ({ mock }) => {
+  await withBackgroundJoin(mock, async ({ pid, env, calls, write, join }) => {
+    write("outputs", "status=complete\n");
+    write("summary", "Complete summary\n");
+    write("log", "Complete log\n");
+    write("result", "0");
+    const log = mock.method(process.stdout, "write", () => true);
+    try {
+      assert.equal(await join({
+        readStat: () => `${pid} (worker) Z 1 2 3`,
+        wait: () => assert.fail("The published result must not wait for PID reaping."),
+      }), 0);
+      assert.ok(log.mock.calls.some(({ arguments: args }) => String(args[0]) === "Complete log\n"));
+    } finally {
+      log.mock.restore();
+    }
+    assert.ok(!calls.some(([target]) => target === pid));
+    assert.equal(readFileSync(env.GITHUB_OUTPUT, "utf8"), "status=complete\n");
+    assert.equal(readFileSync(env.GITHUB_STEP_SUMMARY, "utf8"), "Complete summary\n");
+  });
+});
+
+function addIncompleteWorktree(root, state) {
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  git("init", "--quiet");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "--no-verify", "-qm", "fixture");
+  git("worktree", "add", "--detach", path.join(state, "source"), "HEAD");
+  return () => git("worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree "));
+}
+
+test("a zombie without a result fails with diagnostics and removes its worktree", linuxBackground, async ({ mock }) => {
+  await withBackgroundJoin(mock, async ({ root, state, pid, calls, join }) => {
+    const worktrees = addIncompleteWorktree(root, state);
+
+    await assert.rejects(join({
+      readStat: () => `${pid} (worker) with ) R) Z 1 2 3`,
+      wait: () => assert.fail("A zombie is not a running worker."),
+    }), /Background merge stops exited without a result\. result=false, last process state=Z, process group existed=true/);
+    assert.ok(calls.some(([target, signal]) => target === -pid && signal === "SIGTERM"));
+    assert.equal(worktrees().length, 1);
+  });
+});
+
+test("sleeping and running workers without a result keep the join waiting", linuxBackground, async ({ mock }) => {
+  await withBackgroundJoin(mock, async ({ pid, state, write, join }) => {
+    const states = ["S", "R"];
+    let waits = 0;
+    assert.equal(await join({
+      readStat: () => `${pid} (worker) ${states[waits]} 1 2 3`,
+      wait: async () => {
+        assert.ok(existsSync(path.join(state, "joined")));
+        waits += 1;
+        assert.ok(waits <= states.length);
+        if (waits === states.length) write("result", "0");
+      },
+    }), 0);
+    assert.equal(waits, states.length);
+  });
+});
+
+test("a stat file disappearing between probes reports the last observed state", linuxBackground, async ({ mock }) => {
+  await withBackgroundJoin(mock, async ({ root, pid, join }) => {
+    execFileSync("git", ["init", "--quiet", root]);
+    let waits = 0;
+    await assert.rejects(join({
+      readStat: () => {
+        if (!waits) return `${pid} (worker) S 1 2 3`;
+        throw Object.assign(new Error("No such file"), { code: "ENOENT" });
+      },
+      wait: async () => { assert.equal(++waits, 1); },
+    }), /result=false, last process state=S, process group existed=true/);
+  });
+});
+
+test("the join copies complete outputs only after the atomic result rename", linuxBackground, async ({ mock }) => {
+  await withBackgroundJoin(mock, async ({ state, pid, env, write, join }) => {
+    let waits = 0;
+    write("result.tmp", "0");
+    write("outputs", "partial");
+    assert.equal(await join({
+      readStat: () => `${pid} (worker) S 1 2 3`,
+      wait: async () => {
+        assert.equal(existsSync(env.GITHUB_OUTPUT), false);
+        assert.equal(existsSync(env.GITHUB_STEP_SUMMARY), false);
+        waits += 1;
+        if (waits === 1) {
+          write("outputs", "status=complete\n");
+          write("summary", "Complete summary\n");
+        } else if (waits === 2) {
+          renameSync(path.join(state, "result.tmp"), path.join(state, "result"));
+        } else {
+          assert.fail("The join waited after the atomic result rename.");
+        }
+      },
+    }), 0);
+    assert.equal(waits, 2);
+    assert.equal(readFileSync(env.GITHUB_OUTPUT, "utf8"), "status=complete\n");
+    assert.equal(readFileSync(env.GITHUB_STEP_SUMMARY, "utf8"), "Complete summary\n");
+  });
+});
+
+test("cancellation during the wait terminates the group and removes its worktree", linuxBackground, async ({ mock }) => {
+  await withBackgroundJoin(mock, async ({ root, state, pid, calls, join }) => {
+    const worktrees = addIncompleteWorktree(root, state);
+    let waits = 0;
+    assert.equal(await join({
+      readStat: () => `${pid} (worker) S 1 2 3`,
+      wait: async () => {
+        assert.equal(++waits, 1);
+        process.emit("SIGTERM");
+      },
+    }), 1);
+    assert.ok(calls.some(([target, signal]) => target === -pid && signal === "SIGTERM"));
+    assert.equal(worktrees().length, 1);
+  });
 });
