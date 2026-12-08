@@ -216,24 +216,24 @@ export function javaVersion(text, requested) {
   return actual === canonical(release) ? release + "+" + parts[2] : runtime;
 }
 
-function measure(name, environment, executable) {
+function requireVersion(name, expected, measured, command, isManaged, result) {
+  if (!result.error && result.status === 0 && measured === expected) return;
+  const actual = result.error
+    ? `spawn error ${result.error.code ?? "unknown"}`
+    : result.signal ? `signal ${result.signal}`
+      : result.status !== 0 ? `exit status ${result.status}`
+        : typeof measured === "string" ? JSON.stringify(measured) : "missing";
+  throw new ActionError(`The selected ${name} executable ${JSON.stringify(command)} (${isManaged ? "managed" : "hosted"} runner) does not provide version ${expected}; measured: ${actual}.`);
+}
+
+function runtimeVersions(name, environment, result) {
+  if (result.error || result.status !== 0) return {};
   if (name === "flutter") {
-    const result = spawnSync(executable ?? "flutter", ["--version", "--machine"], {
-      env: environment, encoding: "utf8", timeout: 300000, maxBuffer: 1048576,
-      windowsHide: true, shell: process.platform === "win32",
-    });
-    if (result.error || result.status !== 0) return {};
     try {
       const document = JSON.parse(result.stdout.slice(result.stdout.indexOf("{")));
       return {flutter: document.frameworkVersion, dart: document.dartSdkVersion?.split(" ")[0]};
     } catch { return {}; }
   }
-  const command = executable ?? ({rust: "rustc", java: "java"}[name] ?? name);
-  const args = name === "go" ? ["version"] : ["--version"];
-  const result = spawnSync(command, args, {
-    env: environment, encoding: "utf8", timeout: 30000, maxBuffer: 65536, windowsHide: true,
-  });
-  if (result.error || result.status !== 0) return {};
   const text = `${result.stdout ?? ""}\n${result.stderr ?? ""}`.trim();
   if (name === "java") return {java: javaVersion(text, environment.SDK_JAVA_VERSION)};
   const expression = {
@@ -430,10 +430,16 @@ function verifiedSelection(environment) {
   }
   const versions = {};
   for (const [name, expected] of Object.entries(selected)) {
-    const executable = runtimes[name]?.executable;
-    const measured = measure(name, environment, executable);
-    if (measured[name] !== expected)
-      throw new ActionError(`The selected ${name} executable does not provide version ${expected}.`);
+    const command = runtimes[name]?.executable ?? (name === "rust" ? "rustc" : name);
+    const flutter = name === "flutter";
+    const args = flutter ? ["--version", "--machine"] : name === "go" ? ["version"] : ["--version"];
+    const result = spawnSync(command, args, {
+      env: environment, encoding: "utf8", timeout: flutter ? 300000 : 30000,
+      maxBuffer: flutter ? 1048576 : 65536, windowsHide: true,
+      shell: flutter && process.platform === "win32",
+    });
+    const measured = runtimeVersions(name, environment, result);
+    requireVersion(name, expected, measured[name], command, isManaged, result);
     Object.assign(versions, measured);
   }
   if (selected.rust) verifyRust(environment, selected.rust);
@@ -447,8 +453,7 @@ function verifiedSelection(environment) {
       env: environment, encoding: "utf8", timeout: 30000, maxBuffer: 65536, windowsHide: true,
     });
     const measured = `${result.stdout ?? ""}\n${result.stderr ?? ""}`.match(/(?:^|[\s:])v?(\d+\.\d+\.\d+)(?:[\s,)-]|$)/)?.[1];
-    if (result.error || result.status !== 0 || measured !== expected)
-      throw new ActionError(`The selected ${name} executable does not provide version ${expected}.`);
+    requireVersion(name, expected, measured, command, isManaged, result);
     tools[name] = measured;
   }
   const runtimeBins = [...Object.values(runtimes).map((item) => item.bin), ...androidVerified.bins];
