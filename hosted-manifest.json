@@ -414,6 +414,10 @@
         {
           "role": "previous",
           "version": "0.22.1"
+        },
+        {
+          "role": "compat",
+          "version": "0.20.2"
         }
       ]
     },
@@ -883,6 +887,10 @@
       "lines": [
         {
           "role": "latest",
+          "version": "26.14.0"
+        },
+        {
+          "role": "previous",
           "version": "26.13.1"
         }
       ],

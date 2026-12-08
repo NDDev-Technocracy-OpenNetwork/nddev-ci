@@ -231,7 +231,7 @@ test("input digest changes on source, mode, lockfile, recipe, SDK, workflow SHA 
     assert.notEqual(d0, snap(baseEnv, "2"));
     assert.notEqual(d0, snap(baseEnv, "1", otherWfSha));
     assert.notEqual(d0, snap({ ...baseEnv, NDDEV_CI_SDK_LOCK_SHA256: "d".repeat(64) }));
-    assert.notEqual(d0, snap(baseEnv, "1", wfSha, { "rust-version": "1.100.0" }));
+    assert.notEqual(d0, snap(baseEnv, "1", wfSha, { "rust-version": "1.100.1" }));
 
     git(dir, ["update-index", "--chmod=+x", "scripts/run.sh"]);
     git(dir, ["commit", "-q", "-m", "chmod"]);

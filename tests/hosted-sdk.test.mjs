@@ -19,9 +19,9 @@ const hosted = {SDK_RUNNER_ENVIRONMENT: "github-hosted"};
 const directory = mkdtempSync(path.join(tmpdir(), "sdk-registry-"));
 after(() => rmSync(directory, {recursive: true, force: true}));
 const fixtureRegistry = writeSdkRegistry(directory, {
-  node: [...new Set(["26.13.1", "26.13.0", "0.0.0", process.versions.node])],
+  node: [...new Set(["26.14.0", "26.13.1", "26.13.0", "0.0.0", process.versions.node])],
   python: ["3.15.2", "3.14.10", "3.13.18"],
-  rust: ["1.100.0", "1.99.1"],
+  rust: ["1.100.1", "1.99.1"],
   dart: ["3.14.1", "3.13.5", "3.13.4"],
   jdk: ["27.0.1.1", "25.0.5.1", "25.0.5", "25.0.4.1"],
   go: ["1.27.4", "1.27.3"],
@@ -32,7 +32,7 @@ const fixtureRegistry = writeSdkRegistry(directory, {
   ruby: ["4.0.10"],
   just: ["1.59.0"],
   "cargo-nextest": {kind: "tool", versions: ["0.9.151"]},
-  "cargo-deny": {kind: "tool", versions: ["0.20.2"]},
+  "cargo-deny": {kind: "tool", versions: ["0.22.2", "0.20.2"]},
   "fixture-ci-tool": {kind: "tool", versions: ["1.1.0", "1.0.0", "2.0.0"]},
   "missing-ci-tool": {kind: "tool", versions: ["1.0.0"]},
   cmake: {kind: "tool", versions: ["4.5.1"]},
@@ -98,8 +98,8 @@ test("managed SDK validation without a snapshot accepts exact versions and rejec
   const emptySelection = readFileSync(output, "utf8");
   assert.match(emptySelection, /^bootstrap=false\ncache-key=$/m);
   assert.match(emptySelection, /^rust-version=$/m);
-  run("validate", {...managed, SDK_RUST_VERSION: "1.100.0", GITHUB_OUTPUT: output});
-  assert.match(readFileSync(output, "utf8"), /^rust-version=1\.100\.0$/m);
+  run("validate", {...managed, SDK_RUST_VERSION: "1.100.1", GITHUB_OUTPUT: output});
+  assert.match(readFileSync(output, "utf8"), /^rust-version=1\.100\.1$/m);
 
   for (const selection of [
     {SDK_TOOLCHAINS: "rust"},
@@ -509,7 +509,8 @@ test("the image key comes from ImageOS or from the system's own release", () => 
 });
 
 test("tools accept bare registry names and exact versions, each name once", () => {
-  selections({...hosted, SDK_TOOLS: "cargo-nextest@0.9.151,cargo-deny@0.20.2,just@1.59.0"});
+  selections({...hosted, SDK_TOOLS: "cargo-nextest@0.9.151,cargo-deny@0.22.2,just@1.59.0"});
+  assert.equal(resolveTool(loadRegistrySource(hosted), "cargo-deny", "0.20.2").version, "0.20.2");
   selections({...hosted, SDK_TOOLS: "cargo-nextest"});
   for (const value of ["unregistered-tool", "cargo-nextest@latest", "cargo-nextest@0.9", "Cargo@1.0.0",
     "a@1.0.0,a@1.0.1", "a@1.0.0;b@1.0.0", "a@1.0.0, b@1.0.0", "a@01.0.0"])
@@ -742,7 +743,7 @@ test("managed SDK resolves Temurin JDK, uv arch aliases, Flutter, Dart, Rust too
       SDK_JAVA_VERSION: "25.0.5.1+2",
       SDK_UV_VERSION: "0.13.10",
       SDK_DART_VERSION: "3.14.1",
-      SDK_RUST_VERSION: "1.100.0",
+      SDK_RUST_VERSION: "1.100.1",
       ...(process.platform === "darwin" || process.arch === "x64" ? { SDK_FLUTTER_VERSION: "3.50.1" } : {}),
       SDK_TOOLS: "cmake@4.5.1,maven@3.10.2,bats-core@1.14.0",
       GITHUB_OUTPUT: out,
@@ -751,14 +752,14 @@ test("managed SDK resolves Temurin JDK, uv arch aliases, Flutter, Dart, Rust too
     };
 
     assert.deepEqual(managedTools(env), [cmakeBin, mavenBin, batsBin]);
-    assert.equal(verifySdk(env).versions.rust, "1.100.0");
+    assert.equal(verifySdk(env).versions.rust, "1.100.1");
     main("verify", env);
 
     const receipt = JSON.parse(readFileSync(out, "utf8").trim().slice("receipt=".length));
     assert.equal(receipt.versions.java, "25.0.5.1+2");
     assert.equal(receipt.versions.uv, "0.13.10");
     assert.equal(receipt.versions.dart, "3.14.1");
-    assert.equal(receipt.versions.rust, "1.100.0");
+    assert.equal(receipt.versions.rust, "1.100.1");
     if (process.platform === "darwin" || process.arch === "x64") {
       assert.equal(receipt.versions.flutter, "3.50.1");
     }
@@ -792,7 +793,7 @@ test("managed SDK resolves Temurin JDK, uv arch aliases, Flutter, Dart, Rust too
 
     const exportedEnv = readFileSync(ghEnv, "utf8");
     assert.match(exportedEnv, new RegExp(`^JAVA_HOME=${jdkHome.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
-    assert.match(exportedEnv, /^RUSTUP_TOOLCHAIN=1\.100\.0$/m);
+    assert.match(exportedEnv, /^RUSTUP_TOOLCHAIN=1\.100\.1$/m);
     if (process.platform === "darwin" || process.arch === "x64") {
       assert.match(exportedEnv, new RegExp(`^FLUTTER_ROOT=${flutterHome.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
     }
