@@ -87,8 +87,8 @@ jobs:
       cancel-in-progress: false
     timeout-minutes: 15
     outputs:
-      state: ${{ steps.choose.outputs.state }}
-      sha: ${{ steps.choose.outputs.sha }}
+      state: ${{ steps.git.outputs.state || steps.choose.outputs.state }}
+      sha: ${{ steps.git.outputs.state != 'current' && steps.choose.outputs.sha || '' }}
     steps:
       - name: Start
         run: date +%s > "$RUNNER_TEMP/nddev-ci-started"

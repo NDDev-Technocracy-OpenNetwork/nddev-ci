@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { branchSha, selectPromotion } from "../../lib/promotion.mjs";
+import { branchSha, includesCandidate, selectPromotion } from "../../lib/promotion.mjs";
 import { client, qualifyWorkflows, qualificationWorkflows, recheck, transferArtifacts, writeUpstreamReason } from "../../lib/qualification.mjs";
 import { ReleaseError, UnversionedError } from "../../lib/release.mjs";
 import { releaseVersion } from "../../lib/release-version.mjs";
@@ -66,15 +66,18 @@ export async function main(environment = process.env) {
       } finally { if (parent) rmSync(parent, {recursive: true, force: true}); }
     }
     if (result.state === "ready") {
-      await Promise.all([
+      const [currentTarget] = await Promise.all([
+        branchSha(github, environment.GITHUB_REPOSITORY, target),
         ...qualifications.map((qualified, index) =>
           recheck(github, qualified, {fallbackActorId: index === 0 ? fallbackActorId : undefined,
             recoveryRequiresFullJob: index === 0})),
-        branchSha(github, environment.GITHUB_REPOSITORY, target).then((currentTarget) => {
-          if (currentTarget !== result.target_sha)
-            throw new ReleaseError(`The ${target} branch moved during promotion qualification.`);
-        }),
       ]);
+      if (currentTarget !== result.target_sha) {
+        if (!await includesCandidate(github, environment.GITHUB_REPOSITORY, result.sha, currentTarget))
+          throw new ReleaseError(`The ${target} branch moved during promotion qualification.`);
+        console.log(`The ${target} branch at ${currentTarget} already includes qualified commit ${result.sha}.`);
+        Object.assign(result, {state: "current", sha: null});
+      }
     }
   }
   for (const {sha, state, reason} of result.skipped ?? []) console.log(`Passed over ${sha}: ${state}. ${reason}`);

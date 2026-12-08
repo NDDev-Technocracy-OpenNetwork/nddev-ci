@@ -53,15 +53,20 @@ trap 'cd -- / && rm -rf -- "$folder"' EXIT
 unset KEY
 export GIT_SSH_COMMAND="ssh -i \"$folder/key\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=\"$known_hosts\" -o HostKeyAlias=github.com -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -p 443"
 
+git_failure() {
+  local command=$1 status=$2
+  record_reason protected-git-failed
+  echo "::error title=Protected git $command failed::Git $command exited with status $status during $OPERATION."
+  return "$status"
+}
+
 network_git() {
   local deadline=$1 command=$2 status=0
   shift
   printf 'Starting %s git %s.\n' "$OPERATION" "$command"
   timeout --kill-after=5s "$deadline" git "$@" || status=$?
   if [ "$status" -ne 0 ]; then
-    record_reason protected-git-failed
-    echo "::error title=Protected git $command failed::Git $command exited with status $status during $OPERATION."
-    return "$status"
+    git_failure "$command" "$status"
   fi
 }
 
@@ -86,12 +91,57 @@ cd "$folder/repository"
 git remote add origin "git@ssh.github.com:$REPOSITORY.git"
 
 base_ref="refs/remotes/origin/$TARGET"
+
+record_current() {
+  echo "The $TARGET branch at $1 already includes qualified commit $SHA."
+  printf 'state=current\n' >> "$GITHUB_OUTPUT"
+}
+
+target_contains_candidate() {
+  local status=0 current
+  git merge-base --is-ancestor "$SHA" "$base_ref" || status=$?
+  case "$status" in
+    0)
+      current=$(git rev-parse --verify "$base_ref") || exit $?
+      record_current "$current" || exit $?
+      ;;
+    1) return 1 ;;
+    *) git_failure merge-base "$status"; exit "$status" ;;
+  esac
+}
+
+push_promotion() {
+  local status=0 ref="$SHA:refs/heads/$TARGET" result="$folder/push-result" flag
+  echo 'Starting promote git push.'
+  LC_ALL=C timeout --kill-after=5s 120s git push --porcelain origin "$ref" > "$result" || status=$?
+  cat "$result"
+  if [ "$status" -eq 0 ]; then
+    if grep -Fqx $'=\t'"$ref"$'\t[up to date]' "$result"; then
+      record_current "$SHA"
+    else
+      echo "$TARGET is at $SHA."
+    fi
+    return
+  fi
+  # Only a refusal to fast-forward can be reconciled; other push failures stay failures.
+  if [ "$status" -eq 1 ]; then
+    for flag in 'fetch first' 'non-fast-forward'; do
+      if grep -Fqx $'!\t'"$ref"$'\t[rejected] ('"$flag"')' "$result"; then
+        network_git 120s fetch -q --filter=blob:none origin "+refs/heads/$TARGET:$base_ref"
+        if target_contains_candidate; then return; fi
+        break
+      fi
+    done
+  fi
+  git_failure push "$status"
+}
+
 case "$OPERATION" in
 promote)
   network_git 120s fetch -q --filter=blob:none origin "$SHA" "+refs/heads/$TARGET:$base_ref"
+  if target_contains_candidate; then exit 0; fi
   fetch_push_blobs "$SHA" "$base_ref"
-  network_git 120s push -q origin "$SHA:refs/heads/$TARGET"
-  echo "$TARGET is at $SHA."
+  push_promotion
   ;;
 merge)
   network_git 120s fetch -q --filter=blob:none origin "+refs/heads/$TARGET:$base_ref" "$SHA"

@@ -844,6 +844,12 @@ non-diverged `target-branch`, promotion ends as `current` without rewinding or a
 If `sha` is not qualified yet, promotion ends as `unchecked` without falling back to another commit.
 Malformed, unreachable or non-fast-forward values fail before any branch write.
 
+If the target advances during qualification, promotion reports `current` with an empty SHA
+only when the target already contains the qualified candidate and all rechecks pass. The
+protected writer makes the same no-op decision on the fetched target, or after a rejected
+non-fast-forward push and a fresh ancestry check. Divergence and other push failures remain
+errors; no push is forced or repeated.
+
 Promotion, publication, `qualify`, `checked-artifacts` and `require-status` retry transient
 GitHub API read failures, a dropped or timed-out connection or a 500, 502, 503 or 504 without
 `Retry-After`, up to three attempts within the request's time limit. Reads of checked artifact
