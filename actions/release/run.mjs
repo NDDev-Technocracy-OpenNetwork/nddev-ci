@@ -190,6 +190,7 @@ export async function main(env = process.env, { uploadBackoffMs } = {}) {
     metadata: input("release-metadata"),
     explicit: input("version"),
     initial: input("initial-version") || "0.1.0",
+    minimumVersion: env["INPUT_MINIMUM-VERSION"] ?? "",
     prereleaseFile: input("prerelease-file"),
   });
   await recheckAll();

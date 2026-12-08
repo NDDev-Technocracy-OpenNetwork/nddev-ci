@@ -65,6 +65,21 @@ test("a product release uses its checked version and reconciles that same commit
   await assert.rejects(releaseVersion(api([]), {...fields, explicit: "1.6.0"}), /differs/);
 }));
 
+test("the release floor preserves existing tags and never overrides product metadata", () => fixture(async (file) => {
+  const fields = {repository: "owner/project", sha, minimumVersion: "0.7.0"};
+  assert.deepEqual(await resolveRelease(api([tag("0.6.216")]), fields),
+    {version: "0.7.0", prerelease: false, previousTag: "v0.6.216"});
+  assert.equal(await releaseVersion(api([tag("0.7.0")]), fields), "0.7.1");
+  assert.equal(await releaseVersion(api([tag("0.6.216", sha)]), fields), "0.6.216");
+  await assert.rejects(releaseVersion(api([tag("0.6.216", sha)]), {...fields, explicit: "0.6.216"}), /minimum version/);
+  await assert.rejects(releaseVersion(api([tag("0.6.216", sha)]), {...fields, minimumVersion: "0.7"}), /minimum version/);
+  const product = (version) => ({...fields, files: [file("metadata.json", record(version))], metadata: "metadata.json"});
+  assert.equal(await releaseVersion(api([]), product("0.7.0")), "0.7.0");
+  assert.equal(await releaseVersion(api([]), product("0.8.0")), "0.8.0");
+  await assert.rejects(releaseVersion(api([]), product("0.6.217")), /minimum version/);
+  await assert.rejects(releaseVersion(api([tag("0.6.217", sha)]), product("0.6.217")), /minimum version/);
+}));
+
 test("annotated targets are bounded and tag-only source releases retain their selection", async () => {
   const fields = {repository: "owner/project", sha};
   assert.equal(await releaseVersion(api([tag("1.2.3")]), fields), "1.2.4");
@@ -162,7 +177,7 @@ test("release action publishes immutable pre-releases, stable releases and recon
   async function exercise({
     stage, tags = [], existingRelease = null, prereleaseFile = ".github/prerelease",
     settings = {enabled: true}, settingsStatus = 200, settingsToken = "settings-fixture",
-    publishedImmutable = true, failure,
+    publishedImmutable = true, minimumVersion = "", failure,
   }) {
     const calls = [];
     let createdRelease = existingRelease;
@@ -222,7 +237,7 @@ test("release action publishes immutable pre-releases, stable releases and recon
       GITHUB_REPOSITORY: "owner/project", GITHUB_SHA: sha, GITHUB_REF: "refs/heads/main",
       GITHUB_API_URL: url, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary,
       "INPUT_GITHUB-TOKEN": "fixture", "INPUT_WAIT-MINUTES": "0", "INPUT_PRERELEASE-FILE": prereleaseFile,
-      "INPUT_IMMUTABLE-SETTINGS-TOKEN": settingsToken,
+      "INPUT_IMMUTABLE-SETTINGS-TOKEN": settingsToken, "INPUT_MINIMUM-VERSION": minimumVersion,
     };
     if (failure) {
       await assert.rejects(runRelease(env), failure);
@@ -255,6 +270,21 @@ test("release action publishes immutable pre-releases, stable releases and recon
   assert.match(final.output, /prerelease=false/);
   assert.equal(final.calls.find((c) => c.url.endsWith("/generate-notes")).body.previous_tag_name, undefined);
   assert.deepEqual(final.calls.find((c) => c.method === "PATCH").body, {draft: false, prerelease: false, make_latest: "true"});
+
+  const checkpoint = await exercise({stage: null, tags: [tag("0.6.216")], minimumVersion: "0.7.0"});
+  assert.equal(checkpoint.result.tag, "v0.7.0");
+  assert.equal(checkpoint.result.prerelease, false);
+  assert.equal(checkpoint.calls.find((c) => c.method === "POST" && c.url.endsWith("/releases")).body.tag_name, "v0.7.0");
+  const patch = await exercise({stage: null, tags: [tag("0.7.0")], minimumVersion: "0.7.0"});
+  assert.equal(patch.result.tag, "v0.7.1");
+  for (const [stage, minimumVersion, failure] of [
+    [null, "0.7", /minimum version/],
+    [null, " ", /minimum version/],
+    ["0.8.0-alpha", "0.7.0", /pre-release/],
+  ]) {
+    const refused = await exercise({stage, minimumVersion, failure});
+    assert.ok(refused.calls.every(({method}) => method === "GET"));
+  }
 
   const rerun = await exercise({
     stage: "2.0.0-alpha",

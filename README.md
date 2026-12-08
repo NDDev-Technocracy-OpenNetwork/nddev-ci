@@ -732,7 +732,14 @@ full build; these actions do not edit the product manifest.
 
 A source release without an embedded product version can leave `release-metadata`
 empty. Its tag is its version: an ordinary release raises the patch, `version`
-selects a newer version, and `initial-version` sets the first release.
+selects a newer version, and `initial-version` sets the first release when no
+`minimum-version` is supplied. Set `minimum-version` in the release workflow to
+declare a stable version checkpoint, such as `0.7.0`. When no tag exists or the
+newest tag is below the floor, the next automatic release uses the floor. Once
+reached, automatic releases resume their normal patch increments without changing
+the workflow. An explicit or checked product version must meet the floor and
+retains its own version. The floor cannot be combined with an active pre-release
+stage, and it does not replace an existing tag on a rerun.
 
 `registry.yml` verifies immutable release files before trusted publication. Crates
 must reproduce the released package from tagged source. Public artifact attestations

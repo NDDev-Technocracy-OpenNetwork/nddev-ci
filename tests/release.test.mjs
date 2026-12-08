@@ -48,6 +48,31 @@ test("an ordinary release raises the last number of the newest release", () => {
   assert.equal(nextVersion({ tags: ["history/1"], initial: "1.0.0" }), "1.0.0");
 });
 
+test("automatic releases reach a minimum version once, then advance normally", () => {
+  const minimumVersion = "0.7.0";
+  for (const [tags, expected] of [
+    [[], "0.7.0"],
+    [["v0.6.216"], "0.7.0"],
+    [["v0.7.0"], "0.7.1"],
+    [["v0.7.3"], "0.7.4"],
+    [["v1.0.0"], "1.0.1"],
+    [["v0.7.0-rc.1"], "0.7.0"],
+    [["v0.8.0-rc.1"], "0.8.0"],
+  ]) assert.equal(nextVersion({tags, minimumVersion}), expected);
+  assert.equal(nextVersion({tags: [], initial: "2.0.0", minimumVersion}), minimumVersion);
+  assert.equal(nextVersion({tags: ["v0.7.3"], minimumVersion: "1.0.0"}), "1.0.0");
+});
+
+test("a minimum version refuses malformed inputs and conflicting release selections", () => {
+  for (const minimumVersion of ["0.7", "00.7.0", "v0.7.0", "0.7.0-alpha.1", "0.7.0+build", " ", "0.7.0\n", "1000000000.0.0", null, ["0.7.0"]])
+    assert.throws(() => nextVersion({tags: ["v1.0.0"], minimumVersion}), /minimum version/);
+  const options = {tags: ["v0.6.216"], minimumVersion: "0.7.0"};
+  assert.equal(nextVersion({...options, explicit: "0.7.0"}), "0.7.0");
+  assert.equal(nextVersion({...options, explicit: "0.8.0"}), "0.8.0");
+  assert.throws(() => nextVersion({...options, explicit: "0.6.217"}), /minimum version/);
+  assert.throws(() => nextVersion({...options, prerelease: "0.8.0-alpha"}), /pre-release/);
+});
+
 test("a patch increment refuses the parser limit without changing the release line", () => {
   assert.equal(nextVersion({ tags: ["v1.2.999999998"] }), "1.2.999999999");
   assert.throws(() => nextVersion({ tags: ["v1.2.999999999"] }), ReleaseError);

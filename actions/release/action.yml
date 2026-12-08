@@ -21,6 +21,9 @@ inputs:
   initial-version:
     description: The version of the first release when none exists.
     default: 0.1.0
+  minimum-version:
+    description: Optional stable release floor; automatic releases use it until reached.
+    default: ''
   prerelease-file:
     description: Optional repository file naming a pre-release stage (X.Y.Z-alpha, -beta or -rc) at the exact commit.
     default: ''

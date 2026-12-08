@@ -38,6 +38,10 @@ on:
         description: The version of the first release when none exists.
         type: string
         default: 0.1.0
+      minimum-version:
+        description: Optional stable release floor; automatic releases use it until reached.
+        type: string
+        default: ''
       prerelease-file:
         description: Optional repository file naming a pre-release stage (X.Y.Z-alpha, -beta or -rc) at the exact commit.
         type: string
@@ -119,6 +123,7 @@ jobs:
           artifacts: ${{ inputs.artifacts }}
           version: ${{ inputs.version }}
           initial-version: ${{ inputs.initial-version }}
+          minimum-version: ${{ inputs.minimum-version }}
           prerelease-file: ${{ inputs.prerelease-file }}
           wait-minutes: ${{ inputs.wait-minutes }}
           api-url: ${{ inputs.api-url }}
