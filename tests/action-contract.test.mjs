@@ -156,9 +156,10 @@ function evaluateJob(expression, github, needs = {plan: {result: "skipped", outp
     "sparse-checkout": options.sparseCheckout ?? "",
     "runner-profile": options.runnerProfile ?? "",
     runner: options.runner ?? "",
+    "runner-light": options.runnerLight ?? "",
   };
   const context = {
-    github, needs, inputs, vars: { NDDEV_CI_RUNNER: "managed-linux", NDDEV_CI_RUNNER_LIGHT: "managed-light", NDDEV_CI_RUNNER_REGISTRY: "managed-small", NDDEV_CI_RUNNER_RELEASE: "managed-release", NDDEV_CI_RUNNER_MAINTENANCE: "[]" }, cancelled: () => false, fromJSON: JSON.parse,
+    github, needs, inputs, vars: { NDDEV_CI_RUNNER: "managed-linux", NDDEV_CI_RUNNER_LIGHT: "managed-light", NDDEV_CI_RUNNER_REGISTRY: "managed-small", NDDEV_CI_RUNNER_RELEASE: "managed-release", NDDEV_CI_RUNNER_MAINTENANCE: "[]", ...options.vars }, cancelled: () => false, fromJSON: JSON.parse,
     contains: (values, value) => Array.isArray(values) && values.includes(value),
     format: (template, arg) => template.replace("{0}", arg),
   };
@@ -270,6 +271,26 @@ test("registry-project folds into check on private single-job Linux x64 managed 
   // Folded into check (separate registry-project job skipped):
   assert.equal(evaluateJob(reg.condition, pr, {}, base), false);
   assert.equal(evaluateJob(reg.condition, devPush, {}, base), false);
+  const mergeGroup = {...devPush, event_name: "merge_group", ref: "refs/heads/gh-readonly-queue/dev/1"};
+  for (const github of [pr, mergeGroup, devPush]) {
+    assert.equal(evaluateJob(reg.condition, github, {}, base), false);
+    assert.equal(evaluateJob(reg.condition, github, {}, {...base, runner: "managed-light"}), true);
+    assert.equal(evaluateJob(reg.condition, github, {}, {
+      ...base, runner: "managed-custom-light", runnerLight: "managed-custom-light",
+    }), true);
+    assert.equal(evaluateJob(reg.condition, github, {}, {
+      ...base, runner: "", vars: {NDDEV_CI_RUNNER: "managed-light", NDDEV_CI_RUNNER_LIGHT: "managed-light"},
+    }), true);
+    assert.equal(evaluateJob(reg.condition, github, {}, {
+      ...base, runner: "managed-light", runnerLight: "managed-custom-light",
+    }), false);
+    assert.equal(evaluateJob(reg.condition, github, {}, {
+      ...base, runnerLight: "", vars: {NDDEV_CI_RUNNER_LIGHT: ""},
+    }), false);
+    assert.equal(evaluateJob(reg.condition, github, {}, {
+      ...base, runner: "", runnerLight: "", vars: {NDDEV_CI_RUNNER: "", NDDEV_CI_RUNNER_LIGHT: ""},
+    }), false);
+  }
   assert.equal(evaluateJob(reg.condition, pr, {}, {...base, runnerProfile: "", runner: "managed-small"}), true);
   // Stays a separate managed Linux x64 job when check is not guaranteed managed Linux x64 full checkout:
   assert.equal(evaluateJob(reg.condition, pr, {}, {...base, runner: "managed-mac", runnerProfile: "macos-arm64"}), true);

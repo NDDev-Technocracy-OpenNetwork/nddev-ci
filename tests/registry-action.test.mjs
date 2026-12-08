@@ -151,3 +151,40 @@ lines = [{ version = "6.1.0", role = "latest", commit = "${shaV2}" }]
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("library step actions require a full commit pin and a valid action subpath, not a snapshot entry", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "reg-library-action-"));
+  try {
+    const snapPath = writeSnapshot(root, `
+[technologies."actions/checkout"]
+kind = "action"
+lines = [{ version = "7.0.1", role = "latest", commit = "${"a".repeat(40)}" }]
+`);
+    const snapshot = loadRegistrySnapshot({ NDDEV_CI_REGISTRY_SNAPSHOT: snapPath });
+    const library = "NDDev-Technocracy-OpenNetwork/nddev-ci";
+    const sha = "b".repeat(40);
+    const check = (uses) => checkWorkflowActions(snapshot, [{
+      path: ".github/workflows/ci.yml",
+      content: `jobs:\n  check:\n    steps:\n      - uses: ${uses}\n`,
+    }]);
+
+    for (const subpath of ["telemetry", "image-builder", "sentry-release", "prepare", "nested/action"]) {
+      assert.deepEqual(check(`${library}/actions/${subpath}@${sha}`), { checked: [], violations: [] });
+    }
+    for (const ref of ["v0.7.1", "main", sha.slice(1)]) {
+      const { violations } = check(`${library}/actions/prepare@${ref}`);
+      assert.equal(violations.length, 1);
+      assert.equal(violations[0].reason, `Action pin ${ref} is not a 40-character commit SHA.`);
+    }
+    assert.equal(check(`${library}/actions/prepare`).violations[0].reason, "Action reference has no @commit pin.");
+
+    for (const subpath of ["", "/actions", "/actions/", "/actions//prepare", "/actions/prepare/",
+      "/actions/./prepare", "/actions/../x", "/actions/prepare/..", "/other/prepare"]) {
+      const { violations } = check(`${library}${subpath}@${sha}`);
+      assert.equal(violations.length, 1, subpath);
+      assert.match(violations[0].reason, /does not declare action/);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
