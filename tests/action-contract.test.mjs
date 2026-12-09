@@ -146,6 +146,8 @@ function evaluateJob(expression, github, needs = {plan: {result: "skipped", outp
   if (expression === undefined) return true;
   const options = typeof opts === "boolean" ? {whole: opts} : opts;
   const inputs = {
+    "require-protected-recipe": Boolean(options.requireProtectedRecipe),
+    "protected-recipe-receipt": options.protectedRecipeReceipt ?? "",
     "whole-full-check": Boolean(options.whole),
     "split-full-check": Boolean(options.split),
     "part-runners": options.partRunners ?? "{}",
@@ -160,11 +162,14 @@ function evaluateJob(expression, github, needs = {plan: {result: "skipped", outp
   };
   const context = {
     github, needs, inputs, vars: { NDDEV_CI_RUNNER: "managed-linux", NDDEV_CI_RUNNER_LIGHT: "managed-light", NDDEV_CI_RUNNER_REGISTRY: "managed-small", NDDEV_CI_RUNNER_RELEASE: "managed-release", NDDEV_CI_RUNNER_MAINTENANCE: "[]", ...options.vars }, cancelled: () => false, fromJSON: JSON.parse,
-    contains: (values, value) => Array.isArray(values) && values.includes(value),
-    format: (template, arg) => template.replace("{0}", arg),
+    contains: (values, value) => Array.isArray(values) ? values.includes(value) : typeof values === "string" && values.includes(value),
+    startsWith: (value, prefix) => value.startsWith(prefix), toJSON: JSON.stringify,
+    format: (template, ...args) => template.replace(/\{(\d+)\}/g, (_, index) => args[index]),
   };
   const source = (expression.startsWith("$") ? expression.slice(3, -2) : expression)
     .replaceAll("github.event.pull_request.labels.*.name", "(github.event?.pull_request?.labels || []).map((l) => l.name ?? l)")
+    .replaceAll("inputs.require-protected-recipe", "inputs['require-protected-recipe']")
+    .replaceAll("inputs.protected-recipe-receipt", "inputs['protected-recipe-receipt']")
     .replaceAll("inputs.whole-full-check", "inputs['whole-full-check']")
     .replaceAll("inputs.split-full-check", "inputs['split-full-check']")
     .replaceAll("inputs.inline-merge-stops", "inputs['inline-merge-stops']")
@@ -485,5 +490,107 @@ test("opt-in lfs defaults to false everywhere and forwards cleanly to checkout",
     }
     const forwardedLines = source.split("\n").filter((line) => line.trim() === "lfs: ${{ inputs.lfs }}");
     assert.equal(forwardedLines.length, expectedPasses, `${workflow} passes inputs.lfs cleanly`);
+  }
+});
+
+test("protected recipe admits only the enrolled repository, workflow, branch and actors", () => {
+  const branch = "integration";
+  const workflow = ".github/workflows/qualify.yml";
+  const prRef = "refs/pull/42/merge";
+  const vars = {
+    NDDEV_CI_EXACT_INPUT_REPOSITORY_ID: "23",
+    NDDEV_CI_EXACT_INPUT_WORKFLOW: workflow,
+    NDDEV_CI_EXACT_INPUT_BRANCH: branch,
+    NDDEV_CI_EXACT_INPUT_ACTORS: '["11","12"]',
+    NDDEV_CI_EXACT_INPUT_RUNNER: "managed-linux",
+    NDDEV_CI_EXACT_INPUT_ENVIRONMENT: "exact-inputs",
+  };
+  const makeEvent = (name = "pull_request") => {
+    const ref = name === "push" ? "refs/heads/" + branch : prRef;
+    return {
+      ref, server_url: "https://github.com", repository: "example/project", repository_id: "23",
+      workflow_ref: "example/project/" + workflow + "@" + ref,
+      actor: "approved", triggering_actor: "approved", actor_id: "11", base_ref: branch,
+      event_name: name,
+      event: {
+        repository: { id: 23, private: true, fork: false },
+        sender: { id: 11 },
+        pull_request: { number: 42, state: "open", user: { id: 12 }, head: { repo: { id: 23 } }, base: { repo: { id: 23 } } },
+      },
+    };
+  };
+  const gate = jobContract("protected-recipe.yml", "compare").condition;
+  const admits = (github, policy = vars) => Boolean(evaluateJob(gate, github, undefined, { vars: policy }));
+  assert.equal(admits(makeEvent()), true);
+  assert.equal(admits(makeEvent("push")), true);
+  assert.equal(admits(makeEvent(), { ...vars, NDDEV_CI_EXACT_INPUT_ACTORS: '"unlisted-11-12"' }), false);
+  assert.throws(() => admits(makeEvent(), { ...vars, NDDEV_CI_EXACT_INPUT_ACTORS: '[' }), SyntaxError);
+  const changes = [
+    (event) => { event.event.repository.private = false; },
+    (event) => { event.event.repository.fork = true; },
+    (event) => { event.repository_id = "24"; },
+    (event) => { event.event.pull_request.head.repo.id = 24; },
+    (event) => { event.event.pull_request.base.repo.id = 24; },
+    (event) => { event.event.pull_request.user.id = 13; },
+    (event) => { event.event.pull_request.state = "closed"; },
+    (event) => { event.actor_id = "13"; event.event.sender.id = 13; },
+    (event) => { event.event.sender.id = 12; },
+    (event) => { event.triggering_actor = "another"; },
+    (event) => { event.workflow_ref = "example/project/.github/workflows/other.yml@" + prRef; },
+    (event) => { event.base_ref = "other"; },
+    (event) => { event.ref = "refs/pull/43/merge"; event.workflow_ref = "example/project/" + workflow + "@" + event.ref; },
+    (event) => { event.event_name = "pull_request_target"; },
+    (event) => { event.event_name = "workflow_run"; },
+    (event) => { event.server_url = "https://github.example.invalid"; },
+  ];
+  for (const change of changes) {
+    const candidate = makeEvent();
+    change(candidate);
+    assert.equal(admits(candidate), false, String(change));
+  }
+  for (const variable of Object.keys(vars))
+    assert.equal(admits(makeEvent(), { ...vars, [variable]: "" }), false, variable);
+
+  const source = read(".github/workflows/protected-recipe.yml");
+  assert.doesNotMatch(gate, /inputs\.|secrets\./);
+  assert.equal(source.match(/secrets\.EXACT_INPUT_READ_KEYS/g)?.length, 1);
+  assert.ok(source.indexOf("uses: $/actions/exact-inputs") < source.indexOf("uses: $/actions/prepare"));
+  assert.ok(source.indexOf("uses: $/actions/prepare") < source.indexOf("uses: $/actions/recipe"));
+  assert.match(source, /id: checkout\n.*uses: actions\/checkout@[a-f0-9]{40}.*\n.*with:\n.*persist-credentials: false/);
+  assert.match(source, /id: project\n        uses: \$\/actions\/recipe/);
+});
+
+test("the required check rejects skipped, failed or mismatched protected comparison evidence", () => {
+  const producer = read(".github/workflows/protected-recipe.yml");
+  assert.match(producer, /id: receipt\n        if: success\(\) && steps.project.outcome == 'success'/);
+  const github = { repository_id: "23", sha: "a".repeat(40), run_id: "456", run_attempt: "2" };
+  const expected = ["23", github.sha, "456", "2"].join(":");
+  const marker = producer.match(/          RECEIPT: (.*)/)[1];
+  assert.equal(evaluateJob(marker, github), expected);
+  const check = read(".github/workflows/check.yml");
+  const direct = check.match(/        id: protected-recipe\n        if: >-\n(.*?)\n        run: \|\n(.*?)\n\n/s);
+  const joined = check.match(/          PROTECTED_RECIPE_MISSING: >-\n(.*?)\n        run: \|\n(.*?)\n      - name:/s);
+  assert.match(joined[2], /if \[ "\$PROTECTED_RECIPE_MISSING" = true \]; then/);
+  const checks = [direct, joined];
+  const caller = read("README.md").replaceAll("\r\n", "\n");
+  assert.match(caller, /  check:\n    if: \$\{\{ !cancelled\(\) \}\}\n    needs: compare/);
+  const forwarding = caller.match(/      protected-recipe-receipt: (.*)/)[1];
+  for (const [, condition, run] of checks) {
+    for (const [result, output, failure] of [
+      ["skipped", "", true],
+      ["cancelled", expected, true],
+      ["failure", expected, true],
+      ["success", "", true],
+      ["success", ["24", github.sha, "456", "2"].join(":"), true],
+      ["success", ["23", "b".repeat(40), "456", "2"].join(":"), true],
+      ["success", ["23", github.sha, "455", "2"].join(":"), true],
+      ["success", ["23", github.sha, "456", "1"].join(":"), true],
+      ["success", expected, false],
+    ]) {
+      const protectedRecipeReceipt = evaluateJob(forwarding, github, {compare: {result, outputs: {receipt: output}}});
+      assert.equal(evaluateJob(condition.trim(), github, undefined, {requireProtectedRecipe: true, protectedRecipeReceipt}), failure);
+    }
+    assert.equal(evaluateJob(condition.trim(), github), false);
+    assert.match(run, /exit 1/);
   }
 });

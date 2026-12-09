@@ -1,0 +1,165 @@
+name: protected recipe
+
+on:
+  workflow_call:
+    inputs:
+      manifest:
+        description: Tracked schema-1 TOML manifest containing exact Git inputs.
+        type: string
+        required: true
+      recipe:
+        description: Project recipe receiving the input and report directories.
+        type: string
+        required: true
+      report-files:
+        description: Explicit top-level files to retain privately from the report directory, one per line.
+        type: string
+        default: ''
+    outputs:
+      receipt:
+        description: Repository, checkout SHA, run and attempt of the completed comparison.
+        value: ${{ jobs.compare.outputs.receipt }}
+    secrets:
+      EXACT_INPUT_READ_KEYS:
+        description: Read-only deploy-key bundle held in the enrolled environment.
+        required: false
+
+permissions: {}
+
+jobs:
+  compare:
+    # Admission is evaluated before assigning a runner or requesting an environment. The
+    # caller's checked-out files and workflow inputs cannot supply this policy.
+    if: >-
+      ${{ github.server_url == 'https://github.com' && github.event.repository.private && !github.event.repository.fork
+      && vars.NDDEV_CI_EXACT_INPUT_REPOSITORY_ID != '' && github.repository_id == vars.NDDEV_CI_EXACT_INPUT_REPOSITORY_ID
+      && vars.NDDEV_CI_EXACT_INPUT_WORKFLOW != '' && vars.NDDEV_CI_EXACT_INPUT_BRANCH != ''
+      && vars.NDDEV_CI_EXACT_INPUT_RUNNER != '' && vars.NDDEV_CI_EXACT_INPUT_ENVIRONMENT != ''
+      && github.workflow_ref == format('{0}/{1}@{2}', github.repository, vars.NDDEV_CI_EXACT_INPUT_WORKFLOW, github.ref)
+      && github.actor == github.triggering_actor
+      && github.actor_id == format('{0}', github.event.sender.id)
+      && startsWith(toJSON(fromJSON(vars.NDDEV_CI_EXACT_INPUT_ACTORS || '[]')), '[')
+      && contains(fromJSON(vars.NDDEV_CI_EXACT_INPUT_ACTORS || '[]'), github.actor_id)
+      && ((github.event_name == 'push' && github.ref == format('refs/heads/{0}', vars.NDDEV_CI_EXACT_INPUT_BRANCH))
+        || (github.event_name == 'pull_request' && github.event.pull_request.state == 'open'
+          && github.event.pull_request.head.repo.id == github.event.repository.id
+          && github.event.pull_request.base.repo.id == github.event.repository.id
+          && github.base_ref == vars.NDDEV_CI_EXACT_INPUT_BRANCH
+          && github.ref == format('refs/pull/{0}/merge', github.event.pull_request.number)
+          && contains(fromJSON(vars.NDDEV_CI_EXACT_INPUT_ACTORS || '[]'), format('{0}', github.event.pull_request.user.id)))) }}
+    runs-on: ${{ vars.NDDEV_CI_EXACT_INPUT_RUNNER }}
+    environment: ${{ vars.NDDEV_CI_EXACT_INPUT_ENVIRONMENT }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      receipt: ${{ steps.receipt.outputs.value }}
+    steps:
+      - name: Start the managed Linux job
+        shell: bash
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          [[ "$RUNNER_KIND" == self-hosted && "$RUNNER_OS" == Linux ]]
+          date +%s > "$RUNNER_TEMP/exact-inputs-started"
+
+      - name: Check out the workflow commit as data
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Acquire approved exact Git inputs
+        id: acquire
+        uses: $/actions/exact-inputs
+        with:
+          manifest: ${{ inputs.manifest }}
+          sources: ${{ vars.NDDEV_CI_EXACT_INPUT_SOURCES }}
+          read-keys: ${{ secrets.EXACT_INPUT_READ_KEYS }}
+
+      - name: Prepare the project without source credentials
+        id: setup
+        uses: $/actions/prepare
+        with:
+          managed: true
+
+      - name: Run the project recipe with credentials removed
+        id: project
+        uses: $/actions/recipe
+        with:
+          managed: true
+          recipe: ${{ inputs.recipe }}
+          arguments: ${{ steps.acquire.outputs.arguments }}
+          github-token: ''
+
+      - name: Select bounded private reports
+        id: reports
+        if: ${{ !cancelled() && inputs.report-files != '' && (steps.project.outcome == 'success' || steps.project.outcome == 'failure') }}
+        shell: bash
+        env:
+          REPORT_FILES: ${{ inputs.report-files }}
+          REQUIRE_ALL: ${{ steps.project.outcome == 'success' }}
+          REPORT_ROOT: ${{ steps.acquire.outputs.directory }}/reports
+        run: |
+          set -euo pipefail
+          [[ -d "$REPORT_ROOT" && ! -L "$REPORT_ROOT" ]]
+          paths=()
+          total=0
+          while IFS= read -r name; do
+            [[ -z "$name" ]] && continue
+            [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$ ]]
+            report="$REPORT_ROOT/$name"
+            [[ ! -L "$report" ]]
+            if [[ "$REQUIRE_ALL" == false && ! -e "$report" ]]; then continue; fi
+            [[ -f "$report" ]]
+            total=$((total + $(stat -c '%s' -- "$report")))
+            paths+=("$report")
+            if (( ${#paths[@]} > 16 || total > 16777216 )); then
+              echo '::error::Private reports exceed sixteen files or sixteen MiB.'
+              exit 1
+            fi
+          done <<< "$REPORT_FILES"
+          if (( ${#paths[@]} == 0 )); then
+            [[ "$REQUIRE_ALL" == false ]]
+            exit
+          fi
+          {
+            echo 'paths<<NDDEV_CI_REPORT_PATHS'
+            printf '%s\n' "${paths[@]}"
+            echo 'NDDEV_CI_REPORT_PATHS'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish only the named private reports
+        id: publish
+        if: ${{ !cancelled() && steps.reports.outputs.paths != '' }}
+        uses: $/actions/oci-artifact
+        with:
+          name: protected-recipe-reports
+          path: ${{ steps.reports.outputs.paths }}
+
+      - name: Record the protected recipe result
+        if: always()
+        uses: $/actions/job-record
+        with:
+          task: ${{ format('just {0}', inputs.recipe) }}
+          status: ${{ job.status }}
+          check-run-id: ${{ job.check_run_id }}
+          started-file: ${{ runner.temp }}/exact-inputs-started
+          failure-layer: ${{ job.status == 'failure' && ((steps.project.outcome == 'failure' || steps.reports.outcome == 'failure') && 'project' || 'library') || '' }}
+          failure-reason: >-
+            ${{ steps.acquire.outcome == 'failure' && 'exact-input-acquisition-failed'
+            || steps.checkout.outcome == 'failure' && 'checkout-failed'
+            || steps.setup.outcome == 'failure' && 'setup-failed'
+            || steps.project.outcome == 'failure' && 'recipe-failed'
+            || steps.reports.outcome == 'failure' && 'reports-invalid'
+            || steps.publish.outputs.failure-reason || '' }}
+          upstream-reason: ${{ steps.publish.outputs.upstream-reason }}
+
+      - name: Record successful protected comparison
+        id: receipt
+        if: success() && steps.project.outcome == 'success'
+        shell: bash
+        env:
+          RECEIPT: ${{ format('{0}:{1}:{2}:{3}', github.repository_id, github.sha, github.run_id, github.run_attempt) }}
+        run: printf 'value=%s\n' "$RECEIPT" >> "$GITHUB_OUTPUT"

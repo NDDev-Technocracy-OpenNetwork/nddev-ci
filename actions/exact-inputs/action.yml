@@ -1,0 +1,22 @@
+name: Acquire protected exact Git inputs
+description: Stage approved bare repositories and remove all deploy keys before returning.
+inputs:
+  manifest:
+    description: Workspace-relative TOML manifest at the exact workflow commit.
+    required: true
+  sources:
+    description: Protected JSON list of the exact repository and commit pairs.
+    required: true
+  read-keys:
+    description: Protected read-only deploy keys, one repository and OpenSSH key per entry.
+    required: true
+outputs:
+  directory:
+    description: Private job directory containing inputs and reports subdirectories.
+  arguments:
+    description: JSON recipe arguments containing the inputs and reports directories.
+runs:
+  using: node24
+  main: run.mjs
+  post: cleanup.mjs
+  post-if: always()

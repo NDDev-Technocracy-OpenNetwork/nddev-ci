@@ -44,6 +44,94 @@ version inputs are still available for projects that need to select a particular
 | [provenance.yml](.github/workflows/provenance.yml) | Attest artifacts of a public repository's build |
 | [security.yml](.github/workflows/security.yml) | Daily secrets, dependency, licence, SBOM and image scans |
 
+## Protected exact-input recipes
+
+[protected-recipe.yml](.github/workflows/protected-recipe.yml) runs a private project's recipe against
+approved immutable Git inputs on an enrolled managed Linux runner. The caller pins a released
+commit, keeps its ordinary check workflow, and calls the protected recipe alongside that check.
+
+The repository administrator configures the following Actions variables at repository scope:
+
+| Variable | Value |
+| --- | --- |
+| `NDDEV_CI_EXACT_INPUT_REPOSITORY_ID` | Numeric ID of the enrolled private caller |
+| `NDDEV_CI_EXACT_INPUT_WORKFLOW` | Caller workflow path, including `.github/workflows/` |
+| `NDDEV_CI_EXACT_INPUT_BRANCH` | Approved push branch and PR base |
+| `NDDEV_CI_EXACT_INPUT_ACTORS` | JSON array of approved numeric account IDs as strings |
+| `NDDEV_CI_EXACT_INPUT_RUNNER` | Approved managed Linux runner label |
+| `NDDEV_CI_EXACT_INPUT_ENVIRONMENT` | Existing protected environment name |
+
+The job condition checks this policy against the GitHub event before GitHub assigns a runner or
+admits the job to the environment. It admits pushes to the approved branch and open
+same-repository pull requests against that branch from approved authors and triggering actors.
+A rerun requested by a different actor is excluded. The normal required check verifies a positive
+receipt for the current workflow attempt. A PR-capable environment also requires trusted
+repository writers and runners. GitHub
+environment branch policies apply to refs. A writer who can edit workflows on an admitted ref
+can invoke that environment through a different job. Exclude pull request refs from the
+environment if the repository permits untrusted branch writers.
+
+Configure `NDDEV_CI_EXACT_INPUT_SOURCES` in the protected environment as a JSON array of
+`{"repository":"example/source-one","commit":"0123456789abcdef0123456789abcdef01234567"}` records.
+Add `"history":true` for a source whose recipe needs its commit history. The environment secret
+`EXACT_INPUT_READ_KEYS` contains an exact repository line followed by its read-only GitHub deploy
+key in OpenSSH format, repeated for each enrolled source. Use a distinct read-only deploy key
+registered to each indicated repository. Pass the secret by name and set no repository or
+organization fallback of the same name.
+
+```yaml
+jobs:
+  check:
+    if: ${{ !cancelled() }}
+    needs: compare
+    uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/check.yml@RELEASE_COMMIT
+    permissions:
+      contents: read
+    with:
+      require-protected-recipe: true
+      protected-recipe-receipt: ${{ needs.compare.result == 'success' && needs.compare.outputs.receipt || '' }}
+
+  compare:
+    uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/protected-recipe.yml@RELEASE_COMMIT
+    permissions:
+      contents: read
+      packages: write
+    secrets:
+      EXACT_INPUT_READ_KEYS: ${{ secrets.EXACT_INPUT_READ_KEYS }}
+    with:
+      manifest: config/exact-inputs.toml
+      recipe: compare-inputs
+      report-files: |
+        comparison.json
+        differences.txt
+```
+
+The tracked TOML declares the same complete set of repositories and commits. The library reads
+these identities from `inputs`. The project owns any additional manifest fields.
+
+```toml
+schema-version = 1
+
+[inputs.source-one]
+repository = "example/source-one"
+commit = "0123456789abcdef0123456789abcdef01234567"
+```
+
+A pinned checkout supplies the manifest as data. The acquisition step verifies the checkout and
+source pins and fetches into fresh bare repositories named by repository basename. SSH verifies the server and uses only the key
+registered for the current source. Each key is removed after its fetch. Shared preparation and
+comparison start after acquisition and cleanup succeed. The recipe receives the input and report
+directories as two positional arguments.
+
+The workflow keeps up to sixteen explicitly named regular report files, with a combined size up to
+sixteen MiB, in the caller's private OCI package. A passing recipe must leave every named file.
+A failing recipe keeps the named files it left. The workflow removes staged inputs and reports
+from the runner in job cleanup.
+
+Add the receipt inputs to the caller's existing required check. The `!cancelled()` condition runs
+that check when comparison fails or skips. A receipt must bind the current repository, checkout
+SHA, run ID and attempt. Rerun the whole workflow when a new attempt needs a fresh receipt.
+
 ## Multi-architecture images
 
 Use [image.yml](.github/workflows/image.yml) once per native Linux platform with the same
