@@ -162,7 +162,8 @@ function evaluateJob(expression, github, needs = {plan: {result: "skipped", outp
   };
   const context = {
     github, needs, inputs, vars: { NDDEV_CI_RUNNER: "managed-linux", NDDEV_CI_RUNNER_LIGHT: "managed-light", NDDEV_CI_RUNNER_REGISTRY: "managed-small", NDDEV_CI_RUNNER_RELEASE: "managed-release", NDDEV_CI_RUNNER_MAINTENANCE: "[]", ...options.vars }, cancelled: () => false, fromJSON: JSON.parse,
-    contains: (values, value) => Array.isArray(values) && values.includes(value),
+    contains: (values, value) => Array.isArray(values) ? values.includes(value) : typeof values === "string" && values.includes(value),
+    startsWith: (value, prefix) => value.startsWith(prefix), toJSON: JSON.stringify,
     format: (template, ...args) => template.replace(/\{(\d+)\}/g, (_, index) => args[index]),
   };
   const source = (expression.startsWith("$") ? expression.slice(3, -2) : expression)
@@ -522,6 +523,8 @@ test("protected recipe admits only the enrolled repository, workflow, branch and
   const admits = (github, policy = vars) => Boolean(evaluateJob(gate, github, undefined, { vars: policy }));
   assert.equal(admits(makeEvent()), true);
   assert.equal(admits(makeEvent("push")), true);
+  assert.equal(admits(makeEvent(), { ...vars, NDDEV_CI_EXACT_INPUT_ACTORS: '"unlisted-11-12"' }), false);
+  assert.throws(() => admits(makeEvent(), { ...vars, NDDEV_CI_EXACT_INPUT_ACTORS: '[' }), SyntaxError);
   const changes = [
     (event) => { event.event.repository.private = false; },
     (event) => { event.event.repository.fork = true; },
