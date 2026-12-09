@@ -150,6 +150,9 @@ check: (_tools "check") scan-source-secrets
     node --check tests/reports-kept.test.mjs
     node --check tests/read-access.test.mjs
     node --check tests/action-contract.test.mjs
+    node --check actions/exact-inputs/run.mjs
+    node --check actions/exact-inputs/cleanup.mjs
+    node --check tests/exact-inputs.test.mjs
     node --check lib/trace-identity.mjs
     node --check tests/trace-identity.test.mjs
     node --check actions/job-record/run.mjs

@@ -44,6 +44,76 @@ version inputs are still available for projects that need to select a particular
 | [provenance.yml](.github/workflows/provenance.yml) | Attest artifacts of a public repository's build |
 | [security.yml](.github/workflows/security.yml) | Daily secrets, dependency, licence, SBOM and image scans |
 
+## Protected exact-input recipes
+
+[protected-recipe.yml](.github/workflows/protected-recipe.yml) runs a private project's recipe against
+approved immutable Git inputs on an enrolled managed Linux runner. The caller pins a released
+commit, keeps its ordinary check workflow, and calls the protected recipe alongside that check.
+
+The repository administrator configures the following Actions variables at repository scope:
+
+| Variable | Value |
+| --- | --- |
+| `NDDEV_CI_EXACT_INPUT_REPOSITORY_ID` | Numeric ID of the enrolled private caller |
+| `NDDEV_CI_EXACT_INPUT_WORKFLOW` | Caller workflow path, including `.github/workflows/` |
+| `NDDEV_CI_EXACT_INPUT_BRANCH` | Approved push branch and PR base |
+| `NDDEV_CI_EXACT_INPUT_ACTORS` | JSON array of approved numeric account IDs as strings |
+| `NDDEV_CI_EXACT_INPUT_RUNNER` | Approved managed Linux runner label |
+| `NDDEV_CI_EXACT_INPUT_ENVIRONMENT` | Existing protected environment name |
+
+The job condition checks this policy against the GitHub event before GitHub assigns a runner or
+admits the job to the environment. It admits pushes to the approved branch and open
+same-repository pull requests against that branch from approved authors and triggering actors.
+A rerun requested by a different actor is excluded. Treat a skipped protected job as missing
+proof. A PR-capable environment also requires trusted repository writers and runners. GitHub
+environment branch policies apply to refs. A writer who can edit workflows on an admitted ref
+can invoke that environment through a different job. Exclude pull request refs from the
+environment if the repository permits untrusted branch writers.
+
+Configure `NDDEV_CI_EXACT_INPUT_SOURCES` in the protected environment as a JSON array of
+`{"repository":"example/source-one","commit":"0123456789abcdef0123456789abcdef01234567"}` records.
+Add `"history":true` for a source whose recipe needs its commit history. The environment secret
+`EXACT_INPUT_READ_KEYS` contains an exact repository line followed by its read-only GitHub deploy
+key in OpenSSH format, repeated for each enrolled source. Use a distinct read-only deploy key
+registered to each indicated repository. Pass the secret by name and set no repository or
+organization fallback of the same name.
+
+```yaml
+jobs:
+  compare:
+    uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/protected-recipe.yml@RELEASE_COMMIT
+    permissions:
+      contents: read
+      packages: write
+    secrets:
+      EXACT_INPUT_READ_KEYS: ${{ secrets.EXACT_INPUT_READ_KEYS }}
+    with:
+      manifest: config/exact-inputs.toml
+      recipe: compare-inputs
+      report-files: |
+        comparison.json
+        differences.txt
+```
+
+The tracked TOML declares the same complete set of repositories and commits. The library reads
+these identities from `inputs`. The project owns any additional manifest fields.
+
+```toml
+schema-version = 1
+
+[inputs.source-one]
+repository = "example/source-one"
+commit = "0123456789abcdef0123456789abcdef01234567"
+```
+
+The acquisition step verifies the checkout and source pins, and fetches into fresh bare
+repositories named by repository basename. SSH verifies the server and uses only the key
+registered for the current source. Each key is removed after its fetch. Comparison starts
+after acquisition and cleanup succeed. The recipe receives the input and report directories
+as two positional arguments. It can publish up to sixteen explicitly named regular report
+files, with a combined size up to sixteen MiB, into the repository's private OCI package.
+The workflow removes the staged inputs and report directory in job cleanup.
+
 ## Multi-architecture images
 
 Use [image.yml](.github/workflows/image.yml) once per native Linux platform with the same
