@@ -572,7 +572,7 @@ test("the required check rejects skipped, failed or mismatched protected compari
   const joined = check.match(/          PROTECTED_RECIPE_MISSING: >-\n(.*?)\n        run: \|\n(.*?)\n      - name:/s);
   assert.match(joined[2], /if \[ "\$PROTECTED_RECIPE_MISSING" = true \]; then/);
   const checks = [direct, joined];
-  const caller = read("README.md");
+  const caller = read("README.md").replaceAll("\r\n", "\n");
   assert.match(caller, /  check:\n    if: \$\{\{ !cancelled\(\) \}\}\n    needs: compare/);
   const forwarding = caller.match(/      protected-recipe-receipt: (.*)/)[1];
   for (const [, condition, run] of checks) {
