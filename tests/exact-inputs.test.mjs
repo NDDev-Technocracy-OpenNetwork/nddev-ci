@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -143,6 +143,46 @@ test("the Git acquisition stages full and shallow objects, scrubs keys, and clea
     assert.throws(() => stage({ ...env, GITHUB_SHA: tagTest, INPUT_SOURCES: JSON.stringify(invalid) }),
       /fetched commit differs/);
     assert.equal(readdirSync(temp).filter((entry) => entry.startsWith("nddev-ci-exact-")).length, 0);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("report selection preserves available failure diagnostics and requires all success reports", {
+  skip: process.platform !== "linux",
+}, () => {
+  const declaration = readFileSync(new URL("../.github/workflows/protected-recipe.yml", import.meta.url), "utf8");
+  const [, run] = declaration.match(/        id: reports\n.*?        run: \|\n(.*?)\n\n/s);
+  const script = run.replace(/^ {10}/gm, "");
+  const temp = mkdtempSync(join(tmpdir(), "report fixture "));
+  try {
+    const reports = join(temp, "reports");
+    const report = join(reports, "comparison.json");
+    const output = join(temp, "output");
+    mkdirSync(reports);
+    writeFileSync(report, "{}\n");
+    const select = (all, names = "comparison.json\nmatrix.json") => {
+      writeFileSync(output, "");
+      try {
+        execFileSync("bash", ["-c", script], {
+          env: { ...process.env, REPORT_FILES: names, REPORT_ROOT: reports, REQUIRE_ALL: all, GITHUB_OUTPUT: output },
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+      } catch (error) {
+        return error.status;
+      }
+      return readFileSync(output, "utf8");
+    };
+    assert.equal(select("false"), "paths<<NDDEV_CI_REPORT_PATHS\n" + report + "\nNDDEV_CI_REPORT_PATHS\n");
+    assert.equal(select("false", "absent.txt"), "");
+    assert.equal(select("true"), 1);
+    assert.equal(select("false", "../comparison.json"), 1);
+    symlinkSync(report, join(reports, "linked.json"));
+    assert.equal(select("false", "linked.json"), 1);
+    writeFileSync(join(reports, "matrix.json"), "[]\n");
+    assert.match(select("true"), /comparison\.json\n.*matrix\.json/);
+    truncateSync(join(reports, "matrix.json"), 16 * 1024 * 1024);
+    assert.equal(select("false"), 1);
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

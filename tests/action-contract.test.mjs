@@ -146,6 +146,8 @@ function evaluateJob(expression, github, needs = {plan: {result: "skipped", outp
   if (expression === undefined) return true;
   const options = typeof opts === "boolean" ? {whole: opts} : opts;
   const inputs = {
+    "require-protected-recipe": Boolean(options.requireProtectedRecipe),
+    "protected-recipe-receipt": options.protectedRecipeReceipt ?? "",
     "whole-full-check": Boolean(options.whole),
     "split-full-check": Boolean(options.split),
     "part-runners": options.partRunners ?? "{}",
@@ -165,6 +167,8 @@ function evaluateJob(expression, github, needs = {plan: {result: "skipped", outp
   };
   const source = (expression.startsWith("$") ? expression.slice(3, -2) : expression)
     .replaceAll("github.event.pull_request.labels.*.name", "(github.event?.pull_request?.labels || []).map((l) => l.name ?? l)")
+    .replaceAll("inputs.require-protected-recipe", "inputs['require-protected-recipe']")
+    .replaceAll("inputs.protected-recipe-receipt", "inputs['protected-recipe-receipt']")
     .replaceAll("inputs.whole-full-check", "inputs['whole-full-check']")
     .replaceAll("inputs.split-full-check", "inputs['split-full-check']")
     .replaceAll("inputs.inline-merge-stops", "inputs['inline-merge-stops']")
@@ -547,6 +551,43 @@ test("protected recipe admits only the enrolled repository, workflow, branch and
   const source = read(".github/workflows/protected-recipe.yml");
   assert.doesNotMatch(gate, /inputs\.|secrets\./);
   assert.equal(source.match(/secrets\.EXACT_INPUT_READ_KEYS/g)?.length, 1);
-  assert.ok(source.indexOf("uses: $/actions/exact-inputs") < source.indexOf("uses: $/actions/recipe"));
+  assert.ok(source.indexOf("uses: $/actions/exact-inputs") < source.indexOf("uses: $/actions/prepare"));
+  assert.ok(source.indexOf("uses: $/actions/prepare") < source.indexOf("uses: $/actions/recipe"));
+  assert.match(source, /id: checkout\n.*uses: actions\/checkout@[a-f0-9]{40}.*\n.*with:\n.*persist-credentials: false/);
   assert.match(source, /id: project\n        uses: \$\/actions\/recipe/);
+});
+
+test("the required check rejects skipped, failed or mismatched protected comparison evidence", () => {
+  const producer = read(".github/workflows/protected-recipe.yml");
+  assert.match(producer, /id: receipt\n        if: success\(\) && steps.project.outcome == 'success'/);
+  const github = { repository_id: "23", sha: "a".repeat(40), run_id: "456", run_attempt: "2" };
+  const expected = ["23", github.sha, "456", "2"].join(":");
+  const marker = producer.match(/          RECEIPT: (.*)/)[1];
+  assert.equal(evaluateJob(marker, github), expected);
+  const check = read(".github/workflows/check.yml");
+  const direct = check.match(/        id: protected-recipe\n        if: >-\n(.*?)\n        run: \|\n(.*?)\n\n/s);
+  const joined = check.match(/          PROTECTED_RECIPE_MISSING: >-\n(.*?)\n        run: \|\n(.*?)\n      - name:/s);
+  assert.match(joined[2], /if \[ "\$PROTECTED_RECIPE_MISSING" = true \]; then/);
+  const checks = [direct, joined];
+  const caller = read("README.md");
+  assert.match(caller, /  check:\n    if: \$\{\{ !cancelled\(\) \}\}\n    needs: compare/);
+  const forwarding = caller.match(/      protected-recipe-receipt: (.*)/)[1];
+  for (const [, condition, run] of checks) {
+    for (const [result, output, failure] of [
+      ["skipped", "", true],
+      ["cancelled", expected, true],
+      ["failure", expected, true],
+      ["success", "", true],
+      ["success", ["24", github.sha, "456", "2"].join(":"), true],
+      ["success", ["23", "b".repeat(40), "456", "2"].join(":"), true],
+      ["success", ["23", github.sha, "455", "2"].join(":"), true],
+      ["success", ["23", github.sha, "456", "1"].join(":"), true],
+      ["success", expected, false],
+    ]) {
+      const protectedRecipeReceipt = evaluateJob(forwarding, github, {compare: {result, outputs: {receipt: output}}});
+      assert.equal(evaluateJob(condition.trim(), github, undefined, {requireProtectedRecipe: true, protectedRecipeReceipt}), failure);
+    }
+    assert.equal(evaluateJob(condition.trim(), github), false);
+    assert.match(run, /exit 1/);
+  }
 });

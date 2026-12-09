@@ -64,8 +64,9 @@ The repository administrator configures the following Actions variables at repos
 The job condition checks this policy against the GitHub event before GitHub assigns a runner or
 admits the job to the environment. It admits pushes to the approved branch and open
 same-repository pull requests against that branch from approved authors and triggering actors.
-A rerun requested by a different actor is excluded. Treat a skipped protected job as missing
-proof. A PR-capable environment also requires trusted repository writers and runners. GitHub
+A rerun requested by a different actor is excluded. The normal required check verifies a positive
+receipt for the current workflow attempt. A PR-capable environment also requires trusted
+repository writers and runners. GitHub
 environment branch policies apply to refs. A writer who can edit workflows on an admitted ref
 can invoke that environment through a different job. Exclude pull request refs from the
 environment if the repository permits untrusted branch writers.
@@ -80,6 +81,16 @@ organization fallback of the same name.
 
 ```yaml
 jobs:
+  check:
+    if: ${{ !cancelled() }}
+    needs: compare
+    uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/check.yml@RELEASE_COMMIT
+    permissions:
+      contents: read
+    with:
+      require-protected-recipe: true
+      protected-recipe-receipt: ${{ needs.compare.result == 'success' && needs.compare.outputs.receipt || '' }}
+
   compare:
     uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/protected-recipe.yml@RELEASE_COMMIT
     permissions:
@@ -106,13 +117,20 @@ repository = "example/source-one"
 commit = "0123456789abcdef0123456789abcdef01234567"
 ```
 
-The acquisition step verifies the checkout and source pins, and fetches into fresh bare
-repositories named by repository basename. SSH verifies the server and uses only the key
-registered for the current source. Each key is removed after its fetch. Comparison starts
-after acquisition and cleanup succeed. The recipe receives the input and report directories
-as two positional arguments. It can publish up to sixteen explicitly named regular report
-files, with a combined size up to sixteen MiB, into the repository's private OCI package.
-The workflow removes the staged inputs and report directory in job cleanup.
+A pinned checkout supplies the manifest as data. The acquisition step verifies the checkout and
+source pins and fetches into fresh bare repositories named by repository basename. SSH verifies the server and uses only the key
+registered for the current source. Each key is removed after its fetch. Shared preparation and
+comparison start after acquisition and cleanup succeed. The recipe receives the input and report
+directories as two positional arguments.
+
+The workflow keeps up to sixteen explicitly named regular report files, with a combined size up to
+sixteen MiB, in the caller's private OCI package. A passing recipe must leave every named file.
+A failing recipe keeps the named files it left. The workflow removes staged inputs and reports
+from the runner in job cleanup.
+
+Add the receipt inputs to the caller's existing required check. The `!cancelled()` condition runs
+that check when comparison fails or skips. A receipt must bind the current repository, checkout
+SHA, run ID and attempt. Rerun the whole workflow when a new attempt needs a fresh receipt.
 
 ## Multi-architecture images
 

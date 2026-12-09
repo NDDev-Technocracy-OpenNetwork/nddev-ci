@@ -15,6 +15,10 @@ on:
         description: Explicit top-level files to retain privately from the report directory, one per line.
         type: string
         default: ''
+    outputs:
+      receipt:
+        description: Repository, checkout SHA, run and attempt of the completed comparison.
+        value: ${{ jobs.compare.outputs.receipt }}
     secrets:
       EXACT_INPUT_READ_KEYS:
         description: Read-only deploy-key bundle held in the enrolled environment.
@@ -48,16 +52,22 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      receipt: ${{ steps.receipt.outputs.value }}
     steps:
-      - name: Require the managed Linux runner
-        if: runner.environment != 'self-hosted' || runner.os != 'Linux'
-        run: exit 1
+      - name: Start the managed Linux job
+        shell: bash
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          [[ "$RUNNER_KIND" == self-hosted && "$RUNNER_OS" == Linux ]]
+          date +%s > "$RUNNER_TEMP/exact-inputs-started"
 
-      - name: Prepare the project without source credentials
-        id: setup
-        uses: $/actions/prepare
+      - name: Check out the workflow commit as data
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          managed: true
+          persist-credentials: false
 
       - name: Acquire approved exact Git inputs
         id: acquire
@@ -66,6 +76,12 @@ jobs:
           manifest: ${{ inputs.manifest }}
           sources: ${{ vars.NDDEV_CI_EXACT_INPUT_SOURCES }}
           read-keys: ${{ secrets.EXACT_INPUT_READ_KEYS }}
+
+      - name: Prepare the project without source credentials
+        id: setup
+        uses: $/actions/prepare
+        with:
+          managed: true
 
       - name: Run the project recipe with credentials removed
         id: project
@@ -82,6 +98,7 @@ jobs:
         shell: bash
         env:
           REPORT_FILES: ${{ inputs.report-files }}
+          REQUIRE_ALL: ${{ steps.project.outcome == 'success' }}
           REPORT_ROOT: ${{ steps.acquire.outputs.directory }}/reports
         run: |
           set -euo pipefail
@@ -92,7 +109,9 @@ jobs:
             [[ -z "$name" ]] && continue
             [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$ ]]
             report="$REPORT_ROOT/$name"
-            [[ -f "$report" && ! -L "$report" ]]
+            [[ ! -L "$report" ]]
+            if [[ "$REQUIRE_ALL" == false && ! -e "$report" ]]; then continue; fi
+            [[ -f "$report" ]]
             total=$((total + $(stat -c '%s' -- "$report")))
             paths+=("$report")
             if (( ${#paths[@]} > 16 || total > 16777216 )); then
@@ -100,7 +119,10 @@ jobs:
               exit 1
             fi
           done <<< "$REPORT_FILES"
-          (( ${#paths[@]} > 0 ))
+          if (( ${#paths[@]} == 0 )); then
+            [[ "$REQUIRE_ALL" == false ]]
+            exit
+          fi
           {
             echo 'paths<<NDDEV_CI_REPORT_PATHS'
             printf '%s\n' "${paths[@]}"
@@ -109,24 +131,34 @@ jobs:
 
       - name: Publish only the named private reports
         id: publish
-        if: ${{ !cancelled() && steps.reports.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.reports.outputs.paths != '' }}
         uses: $/actions/oci-artifact
         with:
           name: protected-recipe-reports
           path: ${{ steps.reports.outputs.paths }}
 
-      - name: Complete the job
+      - name: Record the protected recipe result
         if: always()
-        uses: $/actions/complete
+        uses: $/actions/job-record
         with:
+          task: ${{ format('just {0}', inputs.recipe) }}
           status: ${{ job.status }}
           check-run-id: ${{ job.check_run_id }}
-          project-outcome: ${{ steps.project.outcome }}
+          started-file: ${{ runner.temp }}/exact-inputs-started
+          failure-layer: ${{ job.status == 'failure' && ((steps.project.outcome == 'failure' || steps.reports.outcome == 'failure') && 'project' || 'library') || '' }}
           failure-reason: >-
             ${{ steps.acquire.outcome == 'failure' && 'exact-input-acquisition-failed'
+            || steps.checkout.outcome == 'failure' && 'checkout-failed'
             || steps.setup.outcome == 'failure' && 'setup-failed'
             || steps.project.outcome == 'failure' && 'recipe-failed'
             || steps.reports.outcome == 'failure' && 'reports-invalid'
             || steps.publish.outputs.failure-reason || '' }}
-          task: ${{ format('just {0}', inputs.recipe) }}
-          name: protected-recipe
+          upstream-reason: ${{ steps.publish.outputs.upstream-reason }}
+
+      - name: Record successful protected comparison
+        id: receipt
+        if: success() && steps.project.outcome == 'success'
+        shell: bash
+        env:
+          RECEIPT: ${{ format('{0}:{1}:{2}:{3}', github.repository_id, github.sha, github.run_id, github.run_attempt) }}
+        run: printf 'value=%s\n' "$RECEIPT" >> "$GITHUB_OUTPUT"
