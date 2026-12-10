@@ -26,7 +26,8 @@ check: (_tools "check") scan-source-secrets
     just --fmt --check
     rustfmt --edition 2024 --check tests/recipe-routing.rs
     node tools/renovate-sdk.mjs --check
-    ruby tools/check-yaml-aliases.rb
+    node --check tools/check-yaml-aliases.mjs
+    node tools/check-yaml-aliases.mjs
     node --check tests/yaml-aliases.test.mjs
     node tools/runner-profiles.mjs --check
     node --check tools/runner-profiles.mjs
