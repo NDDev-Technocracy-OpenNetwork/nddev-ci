@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkedMergeBase } from "../../lib/dependency-source.mjs";
+import { compareClones } from "../../lib/new-clones.mjs";
 import { checkWorkflowActions, loadRegistrySnapshot } from "../../lib/registry-resolve.mjs";
 
 import { runOpenapi } from "./openapi.mjs";
@@ -101,7 +102,6 @@ async function runCommitMessages({ cwd, env, base, head, headRef, scratchDir }) 
 }
 
 async function runClones({ cwd, env, base, head, merge, binDir, scratchDir }) {
-  const gitEnv = { ...env, GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1" };
   const mergeGroup = env.GITHUB_EVENT_NAME === "merge_group";
   let mergeBase;
   try {
@@ -109,45 +109,13 @@ async function runClones({ cwd, env, base, head, merge, binDir, scratchDir }) {
   } catch (error) {
     return { status: 1, output: `::error::${String(error.message).replace(/[\r\n%]/g, " ")}\n` };
   }
-  const cloneOut = mkdtempSync(path.join(scratchDir, "clones-"));
-  const worktreeDir = path.join(cloneOut, "head");
-  const policyFile = path.join(cloneOut, "policy.json");
-  const blob = spawnSync("git", ["cat-file", "blob", `${mergeBase}:.jscpd.json`], { cwd, env: gitEnv, encoding: "utf8" });
-  if (blob.status !== 0) {
+  const result = await compareClones({
+    cwd, env, mergeBase, jscpd: path.join(binDir, "jscpd"), scratchDir, capture: spawnCapture,
+  });
+  if (!result.policy) {
     return { status: 1, output: "::error::Commit the project's .jscpd.json on the base branch before enabling the clone stop.\n" };
   }
-  writeFileSync(policyFile, blob.stdout);
-  const added = spawnSync("git", ["worktree", "add", "--detach", "--quiet", worktreeDir, "HEAD"], { cwd, env: gitEnv, encoding: "utf8" });
-  if (added.status !== 0) {
-    return { status: 1, output: `${added.stderr || ""}::error::Could not prepare a clean worktree for clone detection.\n` };
-  }
-  const jscpd = path.join(binDir, "jscpd");
-  let res;
-  try {
-    res = await spawnCapture(
-      jscpd,
-      [".", "--config", policyFile, "--baseline-from-ref", mergeBase, "--no-gitignore", "--fail-on-new-clones=0", "--reporters", "json", "--silent", "--output", cloneOut],
-      { cwd: worktreeDir, env: gitEnv },
-    );
-  } finally {
-    spawnSync("git", ["worktree", "remove", "--force", worktreeDir], { cwd, env: gitEnv, encoding: "utf8" });
-  }
-  const reportPath = path.join(cloneOut, "jscpd-report.json");
-  if (!existsSync(reportPath)) {
-    return { status: 1, output: `${res.output}::error::The clone detector produced no report.\n` };
-  }
-  const report = JSON.parse(readFileSync(reportPath, "utf8"));
-  const dupLines = [];
-  for (const d of report.duplicates || []) {
-    if (d.isNew) {
-      dupLines.push(JSON.stringify({
-        first: { name: d.firstFile.name, start: d.firstFile.start, end: d.firstFile.end },
-        second: { name: d.secondFile.name, start: d.secondFile.start, end: d.secondFile.end },
-      }));
-    }
-  }
-  const outText = [res.output.trimEnd(), ...dupLines].filter(Boolean).join("\n");
-  return { status: res.status, output: outText ? `${outText}\n` : "" };
+  return { status: result.status, output: result.output };
 }
 
 export function collectActionCheckFiles(cwd) {
