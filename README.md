@@ -196,6 +196,62 @@ A project job that cannot use an entry point yet takes the same two actions, so 
 and recorded like the rest. `complete` takes the job's status and the outcome of the project's
 own steps, and records a later failure of its own artifact or reports as the job's.
 
+## A pull request's native leg
+
+A native leg, such as a macOS job, runs in the full check of the base branch. A caller declares
+which changes need it before merge, and a pull request that matches runs it too:
+
+- `pull-request-paths` lists path globs, one per line, matched with Node's
+  `path.posix.matchesGlob`. `**` and `*` skip names that start with a dot unless the glob names
+  them, as in `.github/**`.
+- `pull-request-content` lists literal texts, one per line. A changed file whose content in the
+  proposed merge contains one of them matches, so a test added to a file that already branches by
+  platform runs the leg.
+
+Only the declaration decides. A change to workflows, lockfiles or root configuration runs the leg
+when the caller lists it, such as `Cargo.lock` or `.github/**`. A light Linux job reads the change
+before a native runner is taken: an unreadable diff runs the leg, an empty one skips it and a
+malformed declaration fails the run. Pushes, merge queues, manual runs and an empty declaration
+run the leg as before.
+
+```yaml
+  macos:
+    uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/recipe.yml@RELEASE_COMMIT # RELEASE_VERSION
+    permissions:
+      contents: read
+    with:
+      runner-profile: macos-arm64
+      recipe: verify-macos
+      pull-request-paths: |
+        **/*macos*
+        **/platform/**
+      pull-request-content: cfg(target_os
+```
+
+A caller that writes its own native job from [prepare](actions/prepare/action.yml) and
+[recipe](actions/recipe/action.yml) plans it with [native-plan](actions/native-plan/action.yml)
+in a light job of its own and gates the native job on its output:
+
+```yaml
+  macos-plan:
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+    steps:
+      - id: plan
+        uses: NDDev-Technocracy-OpenNetwork/nddev-ci/actions/native-plan@RELEASE_COMMIT # RELEASE_VERSION
+        with:
+          pull-request-paths: '**/*macos*'
+          pull-request-content: cfg(target_os
+
+  macos:
+    needs: macos-plan
+    if: needs.macos-plan.outputs.run == 'true'
+    # The native job's runs-on and steps stay as they are.
+```
+
 ## Project checks
 
 | Event | Commands |
@@ -650,9 +706,12 @@ What the library does, and what a project's workflows follow:
   10 GB repository limit (`gh cache list`). Above that limit, the least recently used entries
   leave first, and an artifact that takes minutes to rebuild, such as a compiled historical
   binary, is lost with them.
-- **macOS.** A run plans its macOS jobs within five. Platform-independent work runs on Linux, a
-  macOS leg runs in the full check rather than on every pull request, and a suite whose shards each
-  pay a fixed setup cost runs as one shard on macOS.
+- **macOS.** A run plans its macOS jobs within five. Platform-independent work runs on Linux, and
+  a macOS leg runs in the full check. A pull request runs its one macOS leg only when the change
+  matches the caller's declaration of platform-specific code, as
+  [A pull request's native leg](#a-pull-requests-native-leg) describes; any other pull request
+  keeps its Linux-only check. A suite whose shards each pay a fixed setup cost runs as one shard
+  on macOS.
 - **Jobs.** Every job takes one of the 20 slots. Short jobs of one platform are merged, and a run of
   more jobs than slots queues behind itself.
 - **Concurrency.** A pull request's run cancels its superseded runs. The full check of `dev`

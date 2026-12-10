@@ -6,6 +6,8 @@ const helper = "(inputs['runner-light-profile'] || inputs['runner-profile'] || '
 const workRunner = "(inputs.runner || vars.NDDEV_CI_RUNNER)";
 const partRunner = "(fromJSON(inputs['part-runners'])[matrix.part.group] || inputs.runner || vars.NDDEV_CI_RUNNER)";
 const lightRunner = "(inputs['runner-light'] || vars.NDDEV_CI_RUNNER_LIGHT || inputs.runner)";
+// recipe.yml's runner is often native, so its light job falls back to the work lane's variable.
+const recipeLightRunner = "(inputs['runner-light'] || vars.NDDEV_CI_RUNNER_LIGHT || vars.NDDEV_CI_RUNNER)";
 const registryRunner = "(inputs['runner-registry'] || vars.NDDEV_CI_RUNNER_REGISTRY)";
 const releaseRunner = "(inputs['runner-release'] || vars.NDDEV_CI_RUNNER_RELEASE)";
 
@@ -31,9 +33,14 @@ function maintenanceRunner(managed) {
 
 function route(file, {
   profile = work, managed = workRunner, recipe = false, maintenance = false, managedOnly = false,
-  fixedHosted = false, manualHosted = false, publicOnly = false, registry = false,
+  fixedHosted = false, manualHosted = false, publicOnly = false, registry = false, lightLinux = false,
 } = {}) {
   const managedLane = maintenance ? maintenanceRunner(managed) : managed;
+  // A light job beside a native one: Linux whenever the run is hosted, whatever the recipe's platform.
+  if (lightLinux) {
+    const hosted = "(inputs.mode == 'public-hosted' || inputs.mode == 'auto' && (!" + privateRepo + " || " + manual + "))";
+    return "      ${{ " + hosted + " && " + defaultImage + " || " + managedLane + " }}";
+  }
   if (managedOnly) return ["$" + "{{", managedLane, "}}"].map((line) => "      " + line).join("\n");
   if (registry) return "      ${{ " + privateRepo + " && " + managedLane + " || " + defaultImage + " }}";
   if (fixedHosted) {
@@ -80,7 +87,10 @@ const paths = {
     archive: { maintenance: true },
     shard: { maintenance: true },
   },
-  "recipe.yml": { recipe: { recipe: true, maintenance: true } },
+  "recipe.yml": {
+    plan: { managed: recipeLightRunner, maintenance: true, lightLinux: true },
+    recipe: { recipe: true, maintenance: true },
+  },
   "image.yml": { image: { maintenance: true, publicOnly: true } },
   "image-index.yml": { index: { fixedHosted: true } },
   "image-tag.yml": { tag: { managed: releaseRunner, fixedHosted: true } },

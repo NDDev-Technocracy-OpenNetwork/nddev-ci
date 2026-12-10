@@ -183,6 +183,9 @@ check: (_tools "check") scan-source-secrets
     node --check actions/planner-speed/run.mjs
     node --check tests/planner-speed.test.mjs
     node --check actions/plan/run.mjs
+    node --check actions/native-plan/run.mjs
+    node --check lib/pr-check.mjs
+    node --check tests/native-plan.test.mjs
     node --check tests/verify-parts.test.mjs
     node --check tests/ci-times.test.mjs
     node --check lib/qualification.mjs
