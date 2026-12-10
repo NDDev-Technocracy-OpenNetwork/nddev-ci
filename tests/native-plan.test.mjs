@@ -1,37 +1,18 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { parseNativeDeclaration, planNativeLeg } from "../lib/pr-check.mjs";
+import { baseRepository, git, write } from "./git-fixture.mjs";
 
 const root = new URL("../", import.meta.url);
 const read = (file) => readFileSync(new URL(file, root), "utf8");
 
-function git(cwd, args) {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
-  assert.equal(result.status, 0, result.stderr);
-  return result.stdout.trim();
-}
-
-function write(dir, files) {
-  for (const [name, text] of Object.entries(files)) {
-    mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
-    writeFileSync(path.join(dir, name), text);
-  }
-}
-
 // A repository whose HEAD is a proposed merge like refs/pull/N/merge: the base as first parent
 // and the pull request's head as second.
 function proposedMerge(base, change, removed = []) {
-  const dir = mkdtempSync(path.join(tmpdir(), "native-plan-"));
-  git(dir, ["init", "-q", "-b", "dev"]);
-  git(dir, ["config", "user.email", "ci@example.invalid"]);
-  git(dir, ["config", "user.name", "ci"]);
-  write(dir, base);
-  git(dir, ["add", "-A"]);
-  git(dir, ["commit", "-qm", "base"]);
+  const dir = baseRepository("native-plan-", base);
   const baseSha = git(dir, ["rev-parse", "HEAD"]);
   git(dir, ["checkout", "-qb", "change"]);
   write(dir, change);

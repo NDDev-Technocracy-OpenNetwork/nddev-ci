@@ -133,6 +133,7 @@ check: (_tools "check") scan-source-secrets
     node --check lib/new-clones.mjs
     node --check tests/new-clones.test.mjs
     node --check tests/new-clones-native.mjs
+    node --check tests/git-fixture.mjs
     node --check tools/prepare-source-secrets.mjs
     node --check tools/verify-before-push.mjs
     node --check lib/pre-push-executor.mjs

@@ -1,3 +1,4 @@
 .tools/
 /dist/qualify-merge.zip
 /dist/scan-before-push.zip
+/dist/prepare-source-secrets.mjs

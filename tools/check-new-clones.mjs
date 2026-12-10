@@ -55,24 +55,26 @@ function findJscpd(explicit) {
   return "jscpd";
 }
 
-export function checkJscpdVersion(jscpd, expected) {
-  const result = spawnSync(jscpd, ["--version"], { encoding: "utf8" });
-  if (result.error || result.status !== 0) {
+// Runs one command and gives its status and combined output; a command that cannot start has no
+// status.
+export function runCommand(command, args, options = {}) {
+  const result = spawnSync(command, args, { ...options, encoding: "utf8", maxBuffer: 64 << 20 });
+  return {
+    status: result.error ? null : result.status,
+    output: `${result.stdout || ""}${result.stderr || ""}${result.error ? `${result.error.message}\n` : ""}`,
+  };
+}
+
+export function checkJscpdVersion(jscpd, expected, run = runCommand) {
+  const result = run(jscpd, ["--version"]);
+  if (result.status !== 0) {
     throw new UsageError(`jscpd ${expected} is required: run "node tools/check-new-clones.mjs prepare" or pass --jscpd.`);
   }
-  const reported = result.stdout.trim().split(/\s+/).find((word) => /^v?\d+\.\d+\.\d+$/.test(word))?.replace(/^v/, "");
+  const reported = result.output.trim().split(/\s+/).find((word) => /^v?\d+\.\d+\.\d+$/.test(word))?.replace(/^v/, "");
   if (reported !== expected) {
     throw new UsageError(`jscpd ${reported || "of an unknown version"} differs from the pinned ${expected}.`);
   }
 }
-
-const capture = async (command, args, options) => {
-  const result = spawnSync(command, args, { ...options, encoding: "utf8", maxBuffer: 64 << 20 });
-  return {
-    status: result.status ?? 1,
-    output: `${result.stdout || ""}${result.stderr || ""}${result.error ? `${result.error.message}\n` : ""}`,
-  };
-};
 
 function parse(argv) {
   const options = { base: "origin/dev", commit: "", jscpd: "" };
@@ -86,7 +88,9 @@ function parse(argv) {
   return options;
 }
 
-export async function check(argv, { cwd = process.cwd(), env = process.env, write = (text) => process.stdout.write(text) } = {}) {
+export async function check(argv, {
+  cwd = process.cwd(), env = process.env, write = (text) => process.stdout.write(text), run = runCommand,
+} = {}) {
   const options = parse(argv);
   const root = git(cwd, ["rev-parse", "--show-toplevel"]);
   const base = git(root, ["rev-parse", "--verify", "--end-of-options", `${options.base}^{commit}`]);
@@ -99,10 +103,10 @@ export async function check(argv, { cwd = process.cwd(), env = process.env, writ
     return 0;
   }
   const jscpd = findJscpd(options.jscpd);
-  checkJscpdVersion(jscpd, pinnedJscpdVersion(env));
+  checkJscpdVersion(jscpd, pinnedJscpdVersion(env), run);
   const scratchDir = mkdtempSync(path.join(tmpdir(), "nddev-ci-clones-"));
   try {
-    const result = await compareClones({ cwd: root, env, mergeBase, commit, jscpd, scratchDir, capture });
+    const result = await compareClones({ cwd: root, env, mergeBase, commit, jscpd, scratchDir, capture: run });
     write(result.output);
     return result.status === 0 ? 0 : 1;
   } finally {
