@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import path from "node:path";
+import { jscpdSpec } from "../../lib/new-clones.mjs";
 import { loadRegistrySource } from "../../lib/registry-resolve.mjs";
 import { managedRunner } from "../../lib/runner-profile.mjs";
 import { parseCallerPins, resolveHostedToolSelection, prepareLinuxTools, runActionCli } from "../../lib/tool-prepare.mjs";
@@ -36,11 +37,7 @@ const toolSpecs = Object.freeze({
     asset: (v, a) => `shellcheck-v${v}.linux.${a === "x64" ? "x86_64" : "aarch64"}.tar.gz`,
     member: (v) => `shellcheck-v${v}/shellcheck`,
   },
-  jscpd: {
-    repository: "kucherenko/jscpd",
-    asset: (v, a) => `jscpd-linux-${a === "x64" ? "x64" : "arm64"}-musl.tar.gz`,
-    member: () => "jscpd",
-  },
+  jscpd: jscpdSpec,
   zizmor: {
     repository: "zizmorcore/zizmor",
     asset: (_v, a) => `zizmor-${a === "x64" ? "x86_64" : "aarch64"}-unknown-linux-gnu.tar.gz`,

@@ -360,6 +360,24 @@ verifies the chosen `scan-before-push.zip` and prepares its scanner beside the s
 binary. Use a destination per archive pin. Put its `bin` first on PATH when running
 `tools/scan-source-secrets.mjs`. Preparation uses the artifact registry when configured.
 
+The same archive includes `tools/check-new-clones.mjs`, the local form of the `new-clones`
+merge stop. Both run one comparison from `lib/new-clones.mjs`: jscpd in a clean worktree of the
+compared commit, under the base's committed `.jscpd.json`, with `--baseline-from-ref` at the
+merge base. The tool compares the working tree, untracked files included, or `--commit <rev>`,
+with its merge base with `--base` (default `origin/dev`). It prints the stop's JSON line for each
+new clone and exits 1. Without `.jscpd.json` on the base it says the stop is not enabled and exits
+0. The stop checks the proposed merge; for the same result, merge the current base into the branch
+first. `node nddev-ci/tools/check-new-clones.mjs prepare` installs the pinned jscpd into the
+archive's `bin` on Linux x64 or ARM64, from the manifest or the protected snapshot through the
+artifact registry when configured. Elsewhere put that version on PATH or pass `--jscpd`. A
+project's `just check` or pre-push hook calls it after a fetch of the base:
+
+```just
+check:
+    git fetch --quiet origin dev
+    node "$NDDEV_CI_TOOLS/nddev-ci/tools/check-new-clones.mjs" --base origin/dev
+```
+
 For an admitted pre-push build with protected registry input, the launcher provides the lock path,
 registry commit and snapshot digest through `NDDEV_CI_PRE_PUSH_REGISTRY_LOCK`,
 `NDDEV_CI_PRE_PUSH_REGISTRY_COMMIT` and `NDDEV_CI_PRE_PUSH_REGISTRY_SHA256`. It supplies the

@@ -129,6 +129,10 @@ check: (_tools "check") scan-source-secrets
     node --check actions/secret-scan/run.mjs
     node --check tools/scan-before-push.mjs
     node --check tools/scan-source-secrets.mjs
+    node --check tools/check-new-clones.mjs
+    node --check lib/new-clones.mjs
+    node --check tests/new-clones.test.mjs
+    node --check tests/new-clones-native.mjs
     node --check tools/prepare-source-secrets.mjs
     node --check tools/verify-before-push.mjs
     node --check lib/pre-push-executor.mjs
@@ -223,12 +227,13 @@ test:
     node --test tests/daily-osv-native.mjs
     node --test tests/daily-sbom-native.mjs
     node --test tests/sentry-release-native.mjs
+    node --test tests/new-clones-native.mjs
 
 # Package the checked source for services running outside GitHub Actions.
 package-tools:
     mkdir -p dist
     git archive --format=zip --prefix=nddev-ci/ --output=dist/qualify-merge.zip HEAD tools/qualify-merge.mjs lib/merge-on-green.mjs lib/qualification.mjs lib/oci-artifacts.mjs lib/release.mjs
-    git archive --format=zip --prefix=nddev-ci/ --output=dist/scan-before-push.zip HEAD tools/scan-before-push.mjs tools/scan-source-secrets.mjs lib/secret-scan.mjs lib/secret-policy.mjs lib/security-policy.mjs lib/toml.mjs lib/registry-resolve.mjs hosted-manifest.json lib/runner-profile.mjs lib/release-asset.mjs tools/verify-before-push.mjs lib/pre-push-executor.mjs lib/verify-parts.mjs lib/pre-push-registry-input.mjs lib/registry-snapshot.mjs
+    git archive --format=zip --prefix=nddev-ci/ --output=dist/scan-before-push.zip HEAD tools/scan-before-push.mjs tools/scan-source-secrets.mjs lib/secret-scan.mjs lib/secret-policy.mjs lib/security-policy.mjs lib/toml.mjs lib/registry-resolve.mjs hosted-manifest.json lib/runner-profile.mjs lib/release-asset.mjs tools/verify-before-push.mjs lib/pre-push-executor.mjs lib/verify-parts.mjs lib/pre-push-registry-input.mjs lib/registry-snapshot.mjs tools/check-new-clones.mjs lib/new-clones.mjs lib/tool-prepare.mjs
     git show HEAD:tools/prepare-source-secrets.mjs > dist/prepare-source-secrets.mjs
 
 # Everything the full check on dev runs.
