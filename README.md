@@ -1084,7 +1084,9 @@ The self block has no dependency on another release of this repository.
 SDK extraction expects literal YAML without anchors or aliases. Stock Renovate does
 not offer an alias refusal setting for the custom JSONata manager. The library's
 offline `just check` rejects YAML anchors and aliases in its workflows, actions
-and examples using Ruby's Psych syntax parser. Consumers of the preset must keep
+and examples with `tools/check-yaml-aliases.mjs`, a dependency-free lexer of YAML's
+anchor and alias tokens that also reports lexical errors; actionlint and zizmor parse
+the full grammar of those files. Consumers of the preset must keep
 their SDK input files free of anchors and aliases as well; the preset itself
 does not enforce that rule.
 
