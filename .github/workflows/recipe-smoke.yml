@@ -321,13 +321,14 @@ jobs:
         **
         .*
         .*/**
+  # Another runner than the matched leg, so the two calls do not share recipe.yml's concurrency group.
   native-leg-unmatched:
     uses: ./.github/workflows/recipe.yml
     with:
-      hosted-runner: ubuntu-26.04
+      hosted-runner: ubuntu-26.04-arm
       recipe: profile-probe
       justfile: tests/fixtures/portable.just
-      arguments: '["linux-x64"]'
+      arguments: '["linux-arm64"]'
       pull-request-paths: nothing-matches/**
   # The same decision for a caller's own native job, read from the action's output.
   native-plan:
