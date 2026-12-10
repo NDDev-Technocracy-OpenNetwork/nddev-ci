@@ -104,6 +104,19 @@ test("Linux hosted defaults and explicit compatibility labels stay available", (
   assert.equal(recipe({ privateRepo: false, profile: "linux-arm64" }), "ubuntu-26.04-arm");
 });
 
+test("recipe.yml plans a pull request's native leg on a light Linux job", () => {
+  const plan = route("recipe.yml", "plan");
+  for (const hosted of ["", "macos-26", "windows-2025", "ubuntu-26.04-arm"]) {
+    assert.equal(plan({ privateRepo: false, hosted, profile: "macos-arm64" }), "ubuntu-26.04", hosted);
+  }
+  assert.equal(plan({ runner: "managed-mac", profile: "macos-arm64" }), "managed-light");
+  assert.equal(plan({ runner: "managed-mac", vars: { NDDEV_CI_RUNNER_LIGHT: "" } }), "managed-linux");
+  assert.equal(plan({ runner: "managed-mac", light: "managed-bounded" }), "managed-bounded");
+  assert.equal(plan({ runner: "managed-mac", labels: ["runner:github"] }), "ubuntu-26.04");
+  assert.equal(plan({ runner: "managed-mac", mode: "public-hosted" }), "ubuntu-26.04");
+  assert.equal(plan({ runner: "managed-mac", sender: "Bot", author: "Bot" }), "managed-light-maintenance");
+});
+
 test("a scoped restart moves just the matching work to the same platform", () => {
   const check = route("check.yml", "check");
   const recipe = route("recipe.yml", "recipe");
@@ -215,7 +228,7 @@ const maintenanceRouteJobs = {
   "image.yml": ["image"],
   "merge-stops.yml": ["stops"],
   "nextest-shards.yml": ["archive", "shard"],
-  "recipe.yml": ["recipe"],
+  "recipe.yml": ["plan", "recipe"],
   "source-version.yml": ["ready"],
   "security.yml": ["security"],
 };
@@ -248,7 +261,7 @@ test("bot-only private PR jobs use the maintenance lane except on release/* bran
   const maintenanceBranches = ["", "renovate/example", "dependabot/cargo/example", "renovate/release/example"];
   const releaseBranches = ["release/source-version/v1.0.0", "release/pin-example", "Release/v1.0.0"];
   const workRoutes = [check, recipe, nextestArchive, nextestShard, image, sourceVersion];
-  const lightRoutes = [plan, join, mergeStops, route("security.yml", "security")];
+  const lightRoutes = [plan, join, mergeStops, route("security.yml", "security"), route("recipe.yml", "plan")];
 
   for (const runner of ["managed-light", "managed-small", "managed-linux", "managed-bounded"]) {
     const expectedLight = runner === "managed-bounded" ? "managed-bounded" : "managed-light";

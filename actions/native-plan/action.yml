@@ -1,0 +1,54 @@
+name: Plan a native leg for a pull request
+description: >-
+  Decides whether a pull request runs the caller's native leg, such as its macOS job, from what the
+  pull request changes. Run it as its own light Linux job and gate the native job with
+  `if: needs.<plan job>.outputs.run == 'true'`. Every event other than `pull_request` and an empty
+  declaration give `run=true`, so the native job runs as it would without this plan.
+inputs:
+  pull-request-paths:
+    description: >-
+      Path globs, one per line, such as `**/*macos*` or `**/platform/**`, matched with Node's
+      `path.posix.matchesGlob`. `**` and `*` skip names that start with a dot unless the glob
+      names them, as in `.github/**`.
+    default: ''
+  pull-request-content:
+    description: >-
+      Literal texts, one per line, such as `cfg(target_os`. A changed file whose content in the
+      proposed merge contains one of them matches.
+    default: ''
+  github-token:
+    description: Existing job token, used to check out the proposed merge and, if the local diff fails, to compare it.
+    default: ${{ github.token }}
+outputs:
+  run:
+    description: '`true` when the native leg runs, `false` when the pull request leaves it out.'
+    value: ${{ steps.plan.outputs.run }}
+  reason:
+    description: Why, such as path-match, content-match, no-match, diff-unavailable, not-pull-request or no-declaration.
+    value: ${{ steps.plan.outputs.reason }}
+runs:
+  using: composite
+  steps:
+    - name: Check out the proposed merge
+      if: github.event_name == 'pull_request' && (inputs.pull-request-paths != '' || inputs.pull-request-content != '')
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        path: .nddev-ci-native-plan
+        fetch-depth: 2
+        persist-credentials: false
+        token: ${{ inputs.github-token }}
+
+    - name: Plan the native leg
+      id: plan
+      shell: bash
+      env:
+        NATIVE_PATHS: ${{ inputs.pull-request-paths }}
+        NATIVE_CONTENT: ${{ inputs.pull-request-content }}
+        NATIVE_ROOT: ${{ github.workspace }}/.nddev-ci-native-plan
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: node "$GITHUB_ACTION_PATH/run.mjs"
+
+    - name: Remove the checkout
+      if: always()
+      shell: bash
+      run: rm -rf -- "$GITHUB_WORKSPACE/.nddev-ci-native-plan"
