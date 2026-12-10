@@ -308,6 +308,60 @@ jobs:
         run: >-
           node -e "const l=require('fs').readFileSync(process.env.SINK,'utf8').trim().split('\n');
           const r=JSON.parse(l[l.length-1]); if(l.length!==1||r['event.name']!=='nddev_ci.job.completed'||!r['vcs.ref.head.revision'])throw Error('bad job record')"
+  # A pull request's native leg: recipe.yml runs the leg whose declaration matches the change and
+  # skips the one whose declaration matches nothing; every other event runs both.
+  native-leg-matched:
+    uses: ./.github/workflows/recipe.yml
+    with:
+      hosted-runner: ubuntu-26.04
+      recipe: profile-probe
+      justfile: tests/fixtures/portable.just
+      arguments: '["linux-x64"]'
+      pull-request-paths: |
+        **
+        .*
+        .*/**
+  # Another runner than the matched leg, so the two calls do not share recipe.yml's concurrency group.
+  native-leg-unmatched:
+    uses: ./.github/workflows/recipe.yml
+    with:
+      hosted-runner: ubuntu-26.04-arm
+      recipe: profile-probe
+      justfile: tests/fixtures/portable.just
+      arguments: '["linux-arm64"]'
+      pull-request-paths: nothing-matches/**
+  # The same decision for a caller's own native job, read from the action's output.
+  native-plan:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Plan with a declaration every change matches
+        id: matched
+        uses: $/actions/native-plan
+        with:
+          pull-request-paths: |
+            **
+            .*
+            .*/**
+      - name: Plan with a declaration no change matches
+        id: unmatched
+        uses: $/actions/native-plan
+        with:
+          pull-request-paths: nothing-matches/**
+          # The run's own ID, so no tracked file contains the text it looks for.
+          pull-request-content: nddev-ci-native-plan-run-${{ github.run_id }}
+      - name: Require the decisions
+        env:
+          EVENT: ${{ github.event_name }}
+          MATCHED: ${{ steps.matched.outputs.run }}
+          UNMATCHED: ${{ steps.unmatched.outputs.run }}
+        run: |
+          expected=true
+          if [ "$EVENT" = pull_request ]; then expected=false; fi
+          if [ "$MATCHED" != true ] || [ "$UNMATCHED" != "$expected" ]; then
+            echo "::error::Native plan gave matched=$MATCHED and unmatched=$UNMATCHED on $EVENT."
+            exit 1
+          fi
   # Proof of provenance.yml on dev: a built file of this run is attested by the reusable workflow.
   provenance-fixture:
     if: github.event_name != 'pull_request' && !github.event.repository.private

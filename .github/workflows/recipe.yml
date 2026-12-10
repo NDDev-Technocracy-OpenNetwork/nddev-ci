@@ -51,6 +51,25 @@ on:
         description: The label of our runners, used by private repositories.
         type: string
         default: ''
+      runner-light:
+        description: >-
+          Managed label for the light job that plans a pull request's native leg; empty uses the
+          configured light lane or the work lane.
+        type: string
+        default: ''
+      pull-request-paths:
+        description: >-
+          Path globs, one per line, such as `**/*macos*`. On a pull request with a declaration, the
+          recipe runs only when a changed path matches or a changed file contains a
+          pull-request-content text; other events and an empty declaration always run it.
+        type: string
+        default: ''
+      pull-request-content:
+        description: >-
+          Literal texts, one per line, such as `cfg(target_os`, matched against the content of each
+          changed file in the proposed merge.
+        type: string
+        default: ''
       recipe:
         description: Project-owned Just recipe.
         type: string
@@ -277,7 +296,31 @@ concurrency:
   cancel-in-progress: ${{ !inputs.retain-runs && github.event_name == 'pull_request' }}
 
 jobs:
+  # A pull request with a declaration plans its native leg on a light Linux job, so a change that
+  # leaves the platform alone takes no native runner. Other events skip this job.
+  plan:
+    name: plan the native leg
+    if: github.event_name == 'pull_request' && (inputs.pull-request-paths != '' || inputs.pull-request-content != '')
+    # runner-profile:plan
+    runs-on: >-
+      ${{ (inputs.mode == 'public-hosted' || inputs.mode == 'auto' && (!github.event.repository.private || (contains(github.event.pull_request.labels.*.name, 'runner:github') || (github.event_name == 'workflow_dispatch' && github.event.inputs.runner == 'github' && github.event.inputs['runner-profile'] == '')))) && 'ubuntu-26.04' || (github.event_name == 'pull_request' && github.event.sender.type == 'Bot' && github.event.pull_request.user.type == 'Bot' && github.actor == github.triggering_actor && !startsWith(github.head_ref, 'release/') && contains(fromJSON(inputs['runner-maintenance'] || vars.NDDEV_CI_RUNNER_MAINTENANCE || '[]'), (inputs['runner-light'] || vars.NDDEV_CI_RUNNER_LIGHT || vars.NDDEV_CI_RUNNER)) && format('{0}-maintenance', (inputs['runner-light'] || vars.NDDEV_CI_RUNNER_LIGHT || vars.NDDEV_CI_RUNNER)) || (inputs['runner-light'] || vars.NDDEV_CI_RUNNER_LIGHT || vars.NDDEV_CI_RUNNER)) }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+    steps:
+      - name: Plan the native leg
+        id: plan
+        uses: $/actions/native-plan
+        with:
+          pull-request-paths: ${{ inputs.pull-request-paths }}
+          pull-request-content: ${{ inputs.pull-request-content }}
+
   recipe:
+    needs: plan
+    # A skipped plan is an event or a caller without a declaration: the recipe runs as always.
+    if: ${{ !cancelled() && (needs.plan.result == 'skipped' || needs.plan.result == 'success' && needs.plan.outputs.run == 'true') }}
     # Hosted fallback selects the declared platform while keeping the same recipe.
     # runner-profile:recipe
     runs-on: >-
